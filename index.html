@@ -280,12 +280,21 @@
           </svg>
         </button>
 
-        <!-- Lista de Alarmes -->
+        <!-- Lista de Alarmes Estáticos -->
         <div id="issuesCard" class="card">
           <div class="card-header">
-            <div class="card-title">Ocorrências &amp; Alarmes Fanuc</div>
+            <div class="card-title">Ocorrências Estáticas ISO</div>
           </div>
           <div id="issuesList"></div>
+        </div>
+
+        <!-- Lista de Auditoria Cruzada Máquina x Programa (quando MODAL / OFFSET / WORK carregados) -->
+        <div id="crossDiagCard" class="card hidden">
+          <div class="card-header">
+            <div class="card-title">Auditoria Cruzada · Máquina × Programa</div>
+            <span id="crossDiagBadge" class="badge">Ativo</span>
+          </div>
+          <div id="crossDiagList"></div>
         </div>
 
         <!-- Grelha de Estado Modal -->
@@ -315,18 +324,168 @@
       </div>
     </section>
 
-    <!-- ================= ABA 3: PAINEL MÁQUINA (WORK & OFFSET) ================= -->
+    <!-- ================= ABA 3: AUDITORIA MÁQUINA (MODAL · OFFSET · WORK) ================= -->
     <section id="tab-checklist" class="tab-panel">
-      <div class="card">
+      <!-- Inputs de câmara dedicados para cada página do controlador -->
+      <input type="file" id="modalPhotoInput" accept="image/*" class="hidden" />
+      <input type="file" id="offsetPhotoInput" accept="image/*" class="hidden" />
+      <input type="file" id="workPhotoInput" accept="image/*" class="hidden" />
+
+      <!-- Resultados da Auditoria Físico-Lógica -->
+      <div id="panelCrossResultsCard" class="card hidden">
         <div class="card-header">
-          <div class="card-title">Parâmetros de Setup Ativo</div>
-          <button type="button" id="btnResetChecks" class="btn btn-ghost btn-sm">Repor</button>
+          <div class="card-title">Diagnóstico Físico-Lógico · Máquina × Programa</div>
+          <span id="panelCrossSummaryBadge" class="badge">0 conflitos</span>
         </div>
-        <p class="muted-text" style="margin-bottom: 14px;">
-          Confirmação física dos registos introduzidos nas tabelas <code>WORK</code> e <code>OFFSET</code> do controlador antes do arranque.
+        <div id="panelCrossFindingsList"></div>
+      </div>
+
+      <!-- 1. PONTO 2: QUADRANTE MODAL & LINHA DO CURSOR (RECOMEÇO SEGURO) -->
+      <div class="card">
+        <div class="card-header" style="flex-wrap:wrap;">
+          <div class="card-title">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+              <line x1="8" y1="21" x2="16" y2="21"></line>
+              <line x1="12" y1="17" x2="12" y2="21"></line>
+            </svg>
+            Estado Real MODAL &amp; Linha do Cursor
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button type="button" id="btnCaptureModal" class="btn btn-sm">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path>
+                <circle cx="12" cy="13" r="3"></circle>
+              </svg>
+              Foto MODAL
+            </button>
+            <button type="button" id="btnClearModalData" class="btn btn-ghost btn-sm">Limpar</button>
+          </div>
+        </div>
+        <p class="muted-text" style="margin-bottom: 12px;">
+          Extraído automaticamente em fotos de ecrã inteiro (incluindo o cursor amarelo em <code>PROG</code>) ou por fotografia isolada ao painel <code>MODAL</code>.
         </p>
 
-        <div class="setup-quick-form">
+        <div class="setup-quick-form" style="margin-bottom: 10px;">
+          <div class="form-group">
+            <label for="cursorLineInput">Linha do Cursor de Arranque (1 = Início)</label>
+            <input type="number" id="cursorLineInput" class="form-control" min="1" max="99999" value="1" />
+          </div>
+          <div class="form-group">
+            <label>Bloco Apontado pelo Cursor</label>
+            <div id="cursorBlockPreview" class="form-control" style="font-family:var(--font-mono); font-size:0.78rem; color:var(--text-secondary); display:flex; align-items:center; overflow:hidden; white-space:nowrap;">
+              Início do programa
+            </div>
+          </div>
+        </div>
+
+        <textarea
+          id="machineModalInput"
+          class="compact-mono-input"
+          spellcheck="false"
+          placeholder="Estado MODAL ativo na máquina (ex:&#10;T1&#10;H0 D0&#10;S3200 M6&#10;F1500&#10;G01 G17 G40 G54 G80 G49 G90 G98 G69)"
+        ></textarea>
+      </div>
+
+      <!-- 2. PONTO 1A: TABELA TOOL OFFSET (MEMÓRIAS A / B / C) -->
+      <div class="card">
+        <div class="card-header" style="flex-wrap:wrap;">
+          <div class="card-title">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="4" y1="21" x2="4" y2="14"></line>
+              <line x1="4" y1="10" x2="4" y2="3"></line>
+              <line x1="12" y1="21" x2="12" y2="12"></line>
+              <line x1="12" y1="8" x2="12" y2="3"></line>
+              <line x1="20" y1="21" x2="20" y2="16"></line>
+              <line x1="20" y1="12" x2="20" y2="3"></line>
+              <line x1="1" y1="14" x2="7" y2="14"></line>
+              <line x1="9" y1="8" x2="15" y2="8"></line>
+              <line x1="17" y1="16" x2="23" y2="16"></line>
+            </svg>
+            Tabela TOOL OFFSET
+            <span id="offsetMemBadge" class="badge hidden">Mem C</span>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button type="button" id="btnCaptureOffset" class="btn btn-sm">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path>
+                <circle cx="12" cy="13" r="3"></circle>
+              </svg>
+              Foto OFFSET
+            </button>
+            <button type="button" id="btnClearOffsetData" class="btn btn-ghost btn-sm">Limpar</button>
+          </div>
+        </div>
+        <p class="muted-text" style="margin-bottom: 10px;">
+          Fotografa o ecrã <code>OFFSET -> TOOL</code> ou introduz os registos (<code>Nº  GEOM_H  WEAR_H  GEOM_D  WEAR_D</code> em Memória C, ou 2/3 colunas em Memória A/B).
+        </p>
+
+        <textarea
+          id="offsetTableInput"
+          class="compact-mono-input"
+          spellcheck="false"
+          placeholder="001   135.420    0.000    8.000    0.000&#10;014   142.850    0.000    8.000    0.000"
+        ></textarea>
+        <div id="offsetParsedTableWrap"></div>
+      </div>
+
+      <!-- 3. PONTO 1B: TABELA WORK COORDINATES (00 EXT, G54..G59, G54.1) -->
+      <div class="card">
+        <div class="card-header" style="flex-wrap:wrap;">
+          <div class="card-title">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="22" y1="12" x2="18" y2="12"></line>
+              <line x1="6" y1="12" x2="2" y2="12"></line>
+              <line x1="12" y1="6" x2="12" y2="2"></line>
+              <line x1="12" y1="22" x2="12" y2="18"></line>
+            </svg>
+            Origens WORK · EXT &amp; G54–G59
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button type="button" id="btnCaptureWork" class="btn btn-sm">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path>
+                <circle cx="12" cy="13" r="3"></circle>
+              </svg>
+              Foto WORK
+            </button>
+            <button type="button" id="btnClearWorkData" class="btn btn-ghost btn-sm">Limpar</button>
+          </div>
+        </div>
+        <p class="muted-text" style="margin-bottom: 10px;">
+          Fotografa o ecrã <code>OFFSET -> WORK</code> (suporta grelha dupla de caixas e vista linear) para validar <code>00 EXT</code> e a origem chamada pelo programa.
+        </p>
+
+        <textarea
+          id="workTableInput"
+          class="compact-mono-input"
+          spellcheck="false"
+          placeholder="00 EXT   X0.000   Y0.000   Z0.000&#10;G54     X150.240 Y-80.100 Z-312.500"
+        ></textarea>
+        <div id="workParsedTableWrap"></div>
+
+        <div style="margin-top: 12px; display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btnRunCrossAudit" class="btn btn-primary" style="flex:1;">
+            Executar Auditoria Cruzada
+          </button>
+          <button type="button" id="btnLoadSampleAudit" class="btn btn-ghost btn-sm">
+            Simular Conflito Máquina
+          </button>
+        </div>
+      </div>
+
+      <!-- 4. PROTOCOLO FÍSICO PRÉ-ARRANQUE -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Protocolo Físico Pré-Arranque</div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span id="checklistScoreBadge" class="badge">0 / 6</span>
+            <button type="button" id="btnResetChecks" class="btn btn-ghost btn-sm">Repor</button>
+          </div>
+        </div>
+
+        <div class="setup-quick-form" style="margin-bottom: 14px;">
           <div class="form-group">
             <label for="chkToolNum">Ferramenta no Spindle (T)</label>
             <input type="number" id="chkToolNum" class="form-control" min="1" max="999" value="1" />
@@ -357,13 +516,7 @@
             </select>
           </div>
         </div>
-      </div>
 
-      <div class="card">
-        <div class="card-header">
-          <div class="card-title">Protocolo Pré-Arranque</div>
-          <span id="checklistScoreBadge" class="badge">0 / 6</span>
-        </div>
         <div class="progress-track" style="margin-bottom: 14px;">
           <div id="checklistProgressFill" class="progress-fill"></div>
         </div>
@@ -489,6 +642,7 @@
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
   <script src="./vision.js"></script>
   <script src="./analyzer.js"></script>
+  <script src="./cross_check.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

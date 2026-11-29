@@ -1,10 +1,11 @@
-const CACHE_NAME = 'guardiao-fanuc-v6';
+const CACHE_NAME = 'guardiao-fanuc-v8';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './vision.js',
   './analyzer.js',
+  './cross_check.js',
   './app.js',
   './manifest.json',
   './icon.svg'
@@ -26,7 +27,6 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Estratégia Network-First com Fallback Offline imediato (ideal para GitHub Pages + uso sem rede na fábrica)
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);

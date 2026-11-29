@@ -1,5 +1,5 @@
 /**
- * Guardião Fanuc CNC — Interface Técnica V3 (Série 0i-MF / 31i-MB)
+ * Fanuc ISO — Interface Técnica V4 (Análise Estática + Auditoria Cruzada MODAL / OFFSET / WORK)
  */
 
 (function () {
@@ -66,12 +66,13 @@ N48 G90
 N49 M30`;
 
   let lastAnalysis = null;
+  let lastCrossReport = null;
   let loadedOcrImage = null;
   let currentVisionResult = null;
   let tesseractWorker = null;
   let checkedState = {};
 
-  // Elementos DOM
+  // Elementos DOM principais
   const navBtns = document.querySelectorAll('.nav-btn');
   const tabPanels = document.querySelectorAll('.tab-panel');
   const headerStatusPill = document.getElementById('headerStatusPill');
@@ -106,6 +107,25 @@ N49 M30`;
 
   const modalInspectedLabel = document.getElementById('modalInspectedLabel');
   const modalStateGrid = document.getElementById('modalStateGrid');
+  const crossDiagCard = document.getElementById('crossDiagCard');
+  const crossDiagBadge = document.getElementById('crossDiagBadge');
+  const crossDiagList = document.getElementById('crossDiagList');
+
+  // Elementos Auditoria Máquina (Aba Painel)
+  const modalPhotoInput = document.getElementById('modalPhotoInput');
+  const offsetPhotoInput = document.getElementById('offsetPhotoInput');
+  const workPhotoInput = document.getElementById('workPhotoInput');
+  const cursorLineInput = document.getElementById('cursorLineInput');
+  const cursorBlockPreview = document.getElementById('cursorBlockPreview');
+  const machineModalInput = document.getElementById('machineModalInput');
+  const offsetTableInput = document.getElementById('offsetTableInput');
+  const offsetMemBadge = document.getElementById('offsetMemBadge');
+  const offsetParsedTableWrap = document.getElementById('offsetParsedTableWrap');
+  const workTableInput = document.getElementById('workTableInput');
+  const workParsedTableWrap = document.getElementById('workParsedTableWrap');
+  const panelCrossResultsCard = document.getElementById('panelCrossResultsCard');
+  const panelCrossSummaryBadge = document.getElementById('panelCrossSummaryBadge');
+  const panelCrossFindingsList = document.getElementById('panelCrossFindingsList');
 
   const chkToolNum = document.getElementById('chkToolNum');
   const chkWorkZero = document.getElementById('chkWorkZero');
@@ -130,7 +150,6 @@ N49 M30`;
   navBtns.forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
   document.getElementById('btnGoToChecklist').addEventListener('click', () => switchTab('checklist'));
 
-  // Re-analisar automaticamente se alterar os parâmetros técnicos Fanuc
   [paramEnforceTHD, paramDpiMode, paramArcTol].forEach((el) => {
     el.addEventListener('change', () => {
       if (gcodeInput.value.trim()) runFullAnalysis(false);
@@ -171,12 +190,14 @@ N49 M30`;
 
   document.getElementById('btnSampleErrors').addEventListener('click', () => {
     gcodeInput.value = SAMPLE_WITH_ERRORS;
+    cursorLineInput.value = '1';
     saveDraft();
     runFullAnalysis(true);
   });
 
   document.getElementById('btnSampleClean').addEventListener('click', () => {
     gcodeInput.value = SAMPLE_CLEAN_CAM;
+    cursorLineInput.value = '1';
     saveDraft();
     runFullAnalysis(true);
   });
@@ -189,6 +210,7 @@ N49 M30`;
     const reader = new FileReader();
     reader.onload = (ev) => {
       gcodeInput.value = String(ev.target.result || '');
+      cursorLineInput.value = '1';
       saveDraft();
       runFullAnalysis(true);
     };
@@ -196,38 +218,42 @@ N49 M30`;
     ncFileInput.value = '';
   });
 
-  // 4. CÂMARA & PIPELINE DE VISÃO FANUC V2
+  // 4. CÂMARA PROG + EXTRAÇÃO SIMULTÂNEA DE CURSOR AMARELO E QUADRANTE MODAL
   document.getElementById('btnTakePhoto').addEventListener('click', () => cameraInput.click());
   document.getElementById('btnPickPhoto').addEventListener('click', () => galleryInput.click());
 
-  function handleImageSelected(file) {
+  function loadImageFromFile(file, callback) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (ev) => {
       const img = new Image();
-      img.onload = () => {
-        loadedOcrImage = img;
-        cropTop.value = '0';
-        cropBottom.value = '0';
-        cropLeft.value = '0';
-        cropRight.value = '0';
-        ocrPreviewBox.classList.remove('hidden');
-        ocrCorrectionsBox.classList.add('hidden');
-        ocrStatusWrap.classList.add('hidden');
-        renderOcrCanvas();
-      };
+      img.onload = () => callback(img);
       img.src = ev.target.result;
     };
     reader.readAsDataURL(file);
   }
 
+  function handleProgImageSelected(file) {
+    loadImageFromFile(file, (img) => {
+      loadedOcrImage = img;
+      cropTop.value = '0';
+      cropBottom.value = '0';
+      cropLeft.value = '0';
+      cropRight.value = '0';
+      ocrPreviewBox.classList.remove('hidden');
+      ocrCorrectionsBox.classList.add('hidden');
+      ocrStatusWrap.classList.add('hidden');
+      renderOcrCanvas();
+    });
+  }
+
   cameraInput.addEventListener('change', (e) => {
-    handleImageSelected(e.target.files && e.target.files[0]);
+    handleProgImageSelected(e.target.files && e.target.files[0]);
     cameraInput.value = '';
   });
 
   galleryInput.addEventListener('change', (e) => {
-    handleImageSelected(e.target.files && e.target.files[0]);
+    handleProgImageSelected(e.target.files && e.target.files[0]);
     galleryInput.value = '';
   });
 
@@ -260,17 +286,21 @@ N49 M30`;
     ocrCanvas.height = prev.height;
     ocrCanvas.getContext('2d').drawImage(prev, 0, 0);
 
-    const cropTxt = currentVisionResult.autoCropped
+    const parts = [];
+    parts.push(currentVisionResult.autoCropped
       ? `Janela PROG recortada${currentVisionResult.headerProgNumber ? ' · ' + currentVisionResult.headerProgNumber : ''}`
-      : 'Sem barra PROG visível (ajustar margens se necessário)';
-    const linesTxt = currentVisionResult.lineCount
-      ? ` · <strong>${currentVisionResult.lineCount} linhas</strong> lidas`
-      : '';
-    const skewTxt = Math.abs(currentVisionResult.skewDeg) >= 0.5
-      ? ` · ${currentVisionResult.skewDeg}°`
-      : '';
+      : 'Sem barra PROG visível');
+    if (currentVisionResult.lineCount) {
+      parts.push(`<strong>${currentVisionResult.lineCount} linhas</strong>`);
+    }
+    if (currentVisionResult.cursorLineNumber) {
+      parts.push(`Cursor L${currentVisionResult.cursorLineNumber}`);
+    }
+    if (currentVisionResult.extractedModal) {
+      parts.push('Quadrante MODAL lido');
+    }
 
-    visionInfoBadge.innerHTML = `${cropTxt}${linesTxt}${skewTxt}`;
+    visionInfoBadge.innerHTML = parts.join(' · ');
   }
 
   async function getConfiguredOcrWorker() {
@@ -290,18 +320,29 @@ N49 M30`;
 
     ocrStatusWrap.classList.remove('hidden');
 
-    // 1. Motor Matricial Nativo Fanuc (100% Offline, Instantâneo, lê a fonte ROM exata da Fanuc sem erros do Tesseract!)
     if (chkHighContrast.checked && currentVisionResult && currentVisionResult.recognizedText && currentVisionResult.recognizedText.trim().length > 0) {
       ocrProgressFill.style.width = '100%';
       ocrCorrectionsBox.classList.add('hidden');
       gcodeInput.value = currentVisionResult.recognizedText;
+
+      // Sincronizar automaticamente a linha do cursor amarelo e o quadrante MODAL se detetados na foto!
+      if (currentVisionResult.cursorLineNumber) {
+        cursorLineInput.value = String(currentVisionResult.cursorLineNumber);
+      } else {
+        cursorLineInput.value = '1';
+      }
+
+      if (currentVisionResult.extractedModal && currentVisionResult.extractedModal.formattedText) {
+        machineModalInput.value = currentVisionResult.extractedModal.formattedText;
+      }
+
       saveDraft();
-      ocrStatusText.textContent = `Código extraído com precisão matricial nativa (${currentVisionResult.lineCount} linhas).`;
+      const extraMsg = currentVisionResult.extractedModal ? ' + estado MODAL sincronizado' : '';
+      ocrStatusText.textContent = `Código extraído (${currentVisionResult.lineCount} linhas${extraMsg}).`;
       runFullAnalysis(false);
       return;
     }
 
-    // 2. Fallback Tesseract apenas caso o filtro matricial LCD tenha sido desligado manualmente (ex: folha impressa)
     if (typeof window.Tesseract === 'undefined') {
       ocrStatusText.textContent = 'Ativa "Filtro Zeros" para usar o leitor matricial nativo Fanuc 100% offline.';
       return;
@@ -367,7 +408,7 @@ N49 M30`;
           contents: [{
             parts: [
               {
-                text: 'Transcreve EXATAMENTE apenas os blocos de código G ISO visíveis na janela PROG deste controlador CNC Fanuc, sem inventar ou alterar qualquer valor. Se o número do programa (ex: O0200) estiver visível na barra azul PROG, coloca-o na primeira linha. Ignora números de sequência verdes na margem esquerda (1, 2, 3...), ignora painéis superiores (FEED, S, F, MODAL) e botões inferiores (SRCH, COPY, PASTE), e omite apenas o símbolo ";" de EOB. Atenção aos zeros cortados da Fanuc (0 vs 8) e ao Z que parece 2 (ex: Z15.). Devolve APENAS o texto puro.'
+                text: 'Transcreve EXATAMENTE apenas os blocos de código G ISO visíveis na janela PROG deste controlador CNC Fanuc, sem inventar ou alterar qualquer valor. Se o número do programa (ex: O0200) estiver visível na barra azul PROG, coloca-o na primeira linha. Ignora números de sequência verdes na margem esquerda (1, 2, 3...), ignora painéis superiores (FEED, S, F, MODAL) e botões inferiores (SRCH, COPY, PASTE). Devolve APENAS o texto puro.'
               },
               { inline_data: { mime_type: 'image/jpeg', data: base64Jpeg } }
             ]
@@ -422,7 +463,105 @@ N49 M30`;
     }
   }
 
-  // 5. EXECUÇÃO DO VERIFICADOR TÉCNICO E RENDERIZAÇÃO
+  // 5. CAPTURA DEDICADA DE ECRÃS MODAL, OFFSET E WORK (ABA PAINEL)
+  document.getElementById('btnCaptureModal').addEventListener('click', () => modalPhotoInput.click());
+  document.getElementById('btnCaptureOffset').addEventListener('click', () => offsetPhotoInput.click());
+  document.getElementById('btnCaptureWork').addEventListener('click', () => workPhotoInput.click());
+
+  modalPhotoInput.addEventListener('change', (e) => {
+    loadImageFromFile(e.target.files && e.target.files[0], (img) => {
+      const mod = window.FanucVision.recognizeModalScreen(img);
+      if (mod && mod.formattedText) {
+        machineModalInput.value = mod.formattedText;
+        saveDraft();
+        runCrossAudit();
+      } else {
+        alert('Não foi possível isolar valores no painel MODAL. Enquadra apenas o quadrante MODAL sem reflexo.');
+      }
+    });
+    modalPhotoInput.value = '';
+  });
+
+  offsetPhotoInput.addEventListener('change', (e) => {
+    loadImageFromFile(e.target.files && e.target.files[0], (img) => {
+      const res = window.FanucVision.recognizeOffsetScreen(img);
+      if (res && res.text.trim()) {
+        const prev = offsetTableInput.value.trim();
+        offsetTableInput.value = prev ? (prev + '\n' + res.text) : res.text;
+        saveDraft();
+        runCrossAudit();
+      }
+    });
+    offsetPhotoInput.value = '';
+  });
+
+  workPhotoInput.addEventListener('change', (e) => {
+    loadImageFromFile(e.target.files && e.target.files[0], (img) => {
+      const res = window.FanucVision.recognizeWorkScreen(img);
+      if (res && res.text.trim()) {
+        const prev = workTableInput.value.trim();
+        workTableInput.value = prev ? (prev + '\n' + res.text) : res.text;
+        saveDraft();
+        runCrossAudit();
+      }
+    });
+    workPhotoInput.value = '';
+  });
+
+  document.getElementById('btnClearModalData').addEventListener('click', () => {
+    machineModalInput.value = '';
+    cursorLineInput.value = '1';
+    saveDraft();
+    runCrossAudit();
+  });
+
+  document.getElementById('btnClearOffsetData').addEventListener('click', () => {
+    offsetTableInput.value = '';
+    saveDraft();
+    runCrossAudit();
+  });
+
+  document.getElementById('btnClearWorkData').addEventListener('click', () => {
+    workTableInput.value = '';
+    saveDraft();
+    runCrossAudit();
+  });
+
+  document.getElementById('btnRunCrossAudit').addEventListener('click', () => {
+    if (!lastAnalysis && gcodeInput.value.trim()) {
+      runFullAnalysis(false);
+    } else {
+      runCrossAudit();
+    }
+  });
+
+  document.getElementById('btnLoadSampleAudit').addEventListener('click', () => {
+    gcodeInput.value = SAMPLE_CLEAN_CAM;
+    cursorLineInput.value = '24'; // Linha N33 G83 furação com T5!
+    machineModalInput.value = 'T1\nH1 D0\nS0 M5\nF1400\nG00 G17 G40 G54 G80 G49 G90 G98 G69';
+    offsetTableInput.value = [
+      '001   142.850   -0.350    8.000    0.000',
+      '005     0.000    0.000    3.400    0.000',
+      '006   118.200    0.000    4.000    0.000'
+    ].join('\n');
+    workTableInput.value = [
+      '00 EXT   X0.000    Y0.000    Z-1.500',
+      '01 G54   X120.000  Y80.000   Z-310.000',
+      '02 G55   X0.000    Y0.000    Z0.000'
+    ].join('\n');
+    saveDraft();
+    runFullAnalysis(false);
+    switchTab('checklist');
+  });
+
+  [cursorLineInput, machineModalInput, offsetTableInput, workTableInput].forEach((el) => {
+    el.addEventListener('input', () => {
+      saveDraft();
+      runCrossAudit();
+    });
+  });
+
+  // 6. EXECUÇÃO DO VERIFICADOR ESTÁTICO + AUDITORIA CRUZADA
   document.getElementById('btnAnalyzeMain').addEventListener('click', () => runFullAnalysis(true));
 
   function runFullAnalysis(navigateToDiag) {
@@ -439,10 +578,181 @@ N49 M30`;
     });
     lastAnalysis = report;
 
-    renderDiagnostics(report);
     syncChecklistFromReport(report);
+    runCrossAudit();
+    renderDiagnostics(report);
 
     if (navigateToDiag) switchTab('diagnostico');
+  }
+
+  function runCrossAudit() {
+    updateCursorPreview();
+    renderParsedMachineTables();
+
+    if (!lastAnalysis) {
+      panelCrossResultsCard.classList.add('hidden');
+      crossDiagCard.classList.add('hidden');
+      return;
+    }
+
+    lastCrossReport = window.FanucCrossCheck.runCrossVerification(lastAnalysis, {
+      cursorLineNumber: Number(cursorLineInput.value) || 1,
+      modalText: machineModalInput.value,
+      offsetText: offsetTableInput.value,
+      workText: workTableInput.value
+    });
+
+    renderCrossFindingsUI(lastCrossReport);
+    updateCombinedBadges();
+  }
+
+  function updateCursorPreview() {
+    const ln = Math.max(1, parseInt(cursorLineInput.value, 10) || 1);
+    if (!lastAnalysis || lastAnalysis.lineAnnotations.length === 0) {
+      cursorBlockPreview.textContent = ln === 1 ? 'Início do programa' : `Linha ${ln}`;
+      return;
+    }
+    const clamped = Math.min(lastAnalysis.lineAnnotations.length, ln);
+    const ann = lastAnalysis.lineAnnotations[clamped - 1];
+    cursorBlockPreview.textContent = `L${clamped}: ${ann ? ann.rawLine.trim() : ''}`;
+  }
+
+  function renderParsedMachineTables() {
+    const offParsed = window.FanucCrossCheck.parseOffsetTableText(offsetTableInput.value);
+    if (offParsed.rows.length > 0) {
+      offsetMemBadge.textContent = `Mem ${offParsed.memoryType || 'C'} · ${offParsed.rows.length} reg.`;
+      offsetMemBadge.classList.remove('hidden');
+      offsetParsedTableWrap.innerHTML = `
+        <table class="data-grid-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>GEOM H</th>
+              <th>WEAR H</th>
+              <th>GEOM D</th>
+              <th>WEAR D</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${offParsed.rows.map((r) => `
+              <tr>
+                <td>#${String(r.no).padStart(3, '0')}</td>
+                <td>${r.geomH.toFixed(3)}</td>
+                <td style="color:${Math.abs(r.wearH) >= 0.0005 ? 'var(--warning)' : 'var(--text-secondary)'};">${r.wearH.toFixed(3)}</td>
+                <td>${r.memoryType === 'C' ? r.geomD.toFixed(3) : '—'}</td>
+                <td style="color:${r.memoryType === 'C' && Math.abs(r.wearD) >= 0.0005 ? 'var(--warning)' : 'var(--text-secondary)'};">${r.memoryType === 'C' ? r.wearD.toFixed(3) : '—'}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    } else {
+      offsetMemBadge.classList.add('hidden');
+      offsetParsedTableWrap.innerHTML = '';
+    }
+
+    const wrkParsed = window.FanucCrossCheck.parseWorkTableText(workTableInput.value);
+    if (wrkParsed.origins.length > 0) {
+      workParsedTableWrap.innerHTML = `
+        <table class="data-grid-table">
+          <thead>
+            <tr>
+              <th>Origem</th>
+              <th>Eixo X</th>
+              <th>Eixo Y</th>
+              <th>Eixo Z</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${wrkParsed.origins.map((o) => `
+              <tr>
+                <td><strong>${escapeHtml(o.name)}</strong></td>
+                <td>${o.X !== null ? o.X.toFixed(3) : '—'}</td>
+                <td>${o.Y !== null ? o.Y.toFixed(3) : '—'}</td>
+                <td>${o.Z !== null ? o.Z.toFixed(3) : '—'}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    } else {
+      workParsedTableWrap.innerHTML = '';
+    }
+  }
+
+  function formatFindingHtml(f) {
+    const badgeClass = f.severity === 'error' ? 'badge-danger' : (f.severity === 'warning' ? 'badge-warning' : 'badge-ok');
+    return `
+      <div class="issue-item ${f.severity}">
+        <div class="issue-top">
+          <span class="issue-title">${escapeHtml(f.title)}</span>
+          <span class="badge ${badgeClass}">${escapeHtml(f.category)}</span>
+        </div>
+        <p class="muted-text">${escapeHtml(f.detail)}</p>
+        ${f.severity !== 'info' ? `<div class="issue-fix">Ação: ${escapeHtml(f.fix)}</div>` : ''}
+      </div>
+    `;
+  }
+
+  function renderCrossFindingsUI(crossRep) {
+    if (!crossRep || crossRep.findings.length === 0) {
+      panelCrossResultsCard.classList.add('hidden');
+      crossDiagCard.classList.add('hidden');
+      return;
+    }
+
+    const badgeCls = crossRep.counts.errors > 0
+      ? 'badge-danger'
+      : (crossRep.counts.warnings > 0 ? 'badge-warning' : 'badge-ok');
+    const summaryText = crossRep.counts.errors > 0
+      ? `${crossRep.counts.errors} conflito(s)`
+      : (crossRep.counts.warnings > 0 ? `${crossRep.counts.warnings} aviso(s)` : 'Validado');
+
+    const html = crossRep.findings.map(formatFindingHtml).join('');
+
+    panelCrossResultsCard.classList.remove('hidden');
+    panelCrossSummaryBadge.className = `badge ${badgeCls}`;
+    panelCrossSummaryBadge.textContent = summaryText;
+    panelCrossFindingsList.innerHTML = html;
+
+    // Mostrar também na aba Análise para visibilidade imediata!
+    crossDiagCard.classList.remove('hidden');
+    crossDiagBadge.className = `badge ${badgeCls}`;
+    crossDiagBadge.textContent = summaryText;
+    crossDiagList.innerHTML = html;
+  }
+
+  function updateCombinedBadges() {
+    if (!lastAnalysis) return;
+    const staticErr = lastAnalysis.counts.errors;
+    const staticWarn = lastAnalysis.counts.warnings;
+    const crossErr = lastCrossReport ? lastCrossReport.counts.errors : 0;
+    const crossWarn = lastCrossReport ? lastCrossReport.counts.warnings : 0;
+
+    const totErr = staticErr + crossErr;
+    const totWarn = staticWarn + crossWarn;
+    const totalAlerts = totErr + totWarn;
+
+    if (totalAlerts > 0) {
+      navBadgeIssues.textContent = String(totalAlerts);
+      navBadgeIssues.classList.remove('hidden');
+      navBadgeIssues.style.background = totErr > 0 ? 'var(--danger)' : 'var(--warning)';
+      navBadgeIssues.style.color = '#09090b';
+    } else {
+      navBadgeIssues.classList.add('hidden');
+    }
+
+    headerStatusPill.classList.remove('is-danger', 'is-warning', 'is-ok');
+    if (totErr > 0) {
+      headerStatusPill.classList.add('is-danger');
+      if (headerStatusText) headerStatusText.textContent = `${totErr} erro(s)`;
+    } else if (totWarn > 0) {
+      headerStatusPill.classList.add('is-warning');
+      if (headerStatusText) headerStatusText.textContent = `${totWarn} aviso(s)`;
+    } else {
+      headerStatusPill.classList.add('is-ok');
+      if (headerStatusText) headerStatusText.textContent = 'Validado';
+    }
   }
 
   function renderModalPanel(snap, labelText) {
@@ -456,7 +766,7 @@ N49 M30`;
       { lbl: 'Grupo 05 (Avanço)', val: snap.G05 },
       { lbl: 'Grupo 06 (Unid)', val: snap.G06, hi: snap.G06 === 'G20' },
       { lbl: 'Grupo 07 (Raio)', val: snap.G07, hi: snap.G07 !== 'G40' },
-      { lbl: 'Grupo 08 (Alt)', val: snap.G08, hi: snap.G08 === 'G43' },
+      { lbl: 'Grupo 08 (Alt)', val: snap.G08, hi: snap.G08.startsWith('G4') && snap.G08 !== 'G49' && snap.G08 !== 'G49.1' },
       { lbl: 'Grupo 09 (Ciclo)', val: snap.G09, hi: snap.G09 !== 'G80' },
       { lbl: 'Grupo 10 (Ret)', val: snap.G10 },
       { lbl: 'Grupo 14 (Origem)', val: snap.G14, hi: true },
@@ -487,35 +797,25 @@ N49 M30`;
     const subEl = document.getElementById('diagBannerSubtitle');
     const countsEl = document.getElementById('diagCounts');
 
-    banner.className = `status-banner ${report.status}`;
+    const crossErr = lastCrossReport ? lastCrossReport.counts.errors : 0;
+    const crossWarn = lastCrossReport ? lastCrossReport.counts.warnings : 0;
+    const combinedStatus = (report.counts.errors + crossErr) > 0
+      ? 'danger'
+      : ((report.counts.warnings + crossWarn) > 0 ? 'warning' : 'ok');
 
-    const totalAlerts = report.counts.errors + report.counts.warnings;
-    if (totalAlerts > 0) {
-      navBadgeIssues.textContent = String(totalAlerts);
-      navBadgeIssues.classList.remove('hidden');
-      navBadgeIssues.style.background = report.counts.errors > 0 ? 'var(--danger)' : 'var(--warning)';
-      navBadgeIssues.style.color = '#09090b';
+    banner.className = `status-banner ${combinedStatus}`;
+
+    if (combinedStatus === 'danger') {
+      titleEl.textContent = `${report.counts.errors + crossErr} Erro(s) / Conflito(s) Crítico(s) Detetado(s)`;
+      subEl.textContent = crossErr > 0
+        ? `Inclui ${report.counts.errors} erro(s) estáticos ISO e ${crossErr} conflito(s) físicos Máquina × Programa.`
+        : 'Violações de sintaxe ISO, alarmes PS ou conflitos diretos de compensação/colisão.';
+    } else if (combinedStatus === 'warning') {
+      titleEl.textContent = `${report.counts.warnings + crossWarn} Aviso(s) Técnicos para Verificação`;
+      subEl.textContent = 'Sintaxe ISO válida, com condições modais, desgastes ou movimentos rápidos a confirmar.';
     } else {
-      navBadgeIssues.classList.add('hidden');
-    }
-
-    headerStatusPill.classList.remove('is-danger', 'is-warning', 'is-ok');
-
-    if (report.status === 'danger') {
-      titleEl.textContent = `${report.counts.errors} Erro(s) / Alarme(s) Fanuc Detetado(s)`;
-      subEl.textContent = 'Violações de sintaxe ISO, alarmes PS ou conflitos diretos de compensação/colisão.';
-      headerStatusPill.classList.add('is-danger');
-      if (headerStatusText) headerStatusText.textContent = `${report.counts.errors} erro(s)`;
-    } else if (report.status === 'warning') {
-      titleEl.textContent = `${report.counts.warnings} Aviso(s) Técnicos para Verificação`;
-      subEl.textContent = 'Sintaxe ISO válida, com condições modais ou movimentos rápidos que requerem confirmação.';
-      headerStatusPill.classList.add('is-warning');
-      if (headerStatusText) headerStatusText.textContent = `${report.counts.warnings} aviso(s)`;
-    } else {
-      titleEl.textContent = 'Verificação Estática ISO Concluída Sem Erros';
-      subEl.textContent = 'Sintaxe, grupos modais, compensações e geometria de arcos/ciclos coerentes nos blocos analisados.';
-      headerStatusPill.classList.add('is-ok');
-      if (headerStatusText) headerStatusText.textContent = 'ISO Válido';
+      titleEl.textContent = 'Verificação Concluída Sem Erros';
+      subEl.textContent = 'Sintaxe, grupos modais, compensações e registos verificados coerentes.';
     }
 
     const contextScopeLabel = report.isPartialExcerpt
@@ -526,21 +826,30 @@ N49 M30`;
     countsEl.innerHTML = `
       <span class="badge badge-neutral">${escapeHtml(contextScopeLabel)}</span>
       <span class="badge badge-neutral">Origem: ${escapeHtml(zerosLabel)}</span>
-      <span class="badge ${report.counts.errors > 0 ? 'badge-danger' : ''}">${report.counts.errors} Erros</span>
-      <span class="badge ${report.counts.warnings > 0 ? 'badge-warning' : ''}">${report.counts.warnings} Avisos</span>
+      <span class="badge ${report.counts.errors > 0 ? 'badge-danger' : ''}">${report.counts.errors} ISO</span>
+      ${crossErr > 0 ? `<span class="badge badge-danger">${crossErr} Máquina</span>` : ''}
+      <span class="badge ${(report.counts.warnings + crossWarn) > 0 ? 'badge-warning' : ''}">${report.counts.warnings + crossWarn} Avisos</span>
     `;
 
-    // Renderizar Painel Modal Final por defeito
-    renderModalPanel(report.finalModal, `Fim · Linha ${report.totalLines}`);
+    updateCombinedBadges();
 
-    // Lista de Alarmes e Problemas
+    const curLn = Number(cursorLineInput.value) || 1;
+    if (curLn > 1 && curLn <= report.lineAnnotations.length) {
+      renderModalPanel(report.lineAnnotations[curLn - 1].modalSnapshot, `Cursor · Linha ${curLn}`);
+    } else {
+      renderModalPanel(report.finalModal, `Fim · Linha ${report.totalLines}`);
+    }
+
     const issuesCard = document.getElementById('issuesCard');
     const issuesList = document.getElementById('issuesList');
     if (report.issues.length === 0) {
       issuesCard.classList.add('hidden');
     } else {
       issuesCard.classList.remove('hidden');
-      issuesList.innerHTML = report.issues.map((iss) => {
+      const maxIssuesShown = 150;
+      const visibleIssues = report.issues.slice(0, maxIssuesShown);
+      const hiddenIssuesCount = report.issues.length - visibleIssues.length;
+      issuesList.innerHTML = visibleIssues.map((iss) => {
         const badgeClass = iss.severity === 'error' ? 'badge-danger' : (iss.severity === 'warning' ? 'badge-warning' : 'badge-neutral');
         const sevLabel = iss.severity === 'error' ? 'ALARME' : (iss.severity === 'warning' ? 'AVISO' : 'NOTA');
         return `
@@ -554,10 +863,11 @@ N49 M30`;
             <div class="issue-fix">Correção: ${escapeHtml(iss.fix)}</div>
           </div>
         `;
-      }).join('');
+      }).join('') + (hiddenIssuesCount > 0
+        ? `<div class="issue-item info"><p class="muted-text">Mais ${hiddenIssuesCount} ocorrência(s) adicional(is) omitida(s) da vista para manter fluidez em programas extensos.</p></div>`
+        : '');
     }
 
-    // Resumo Factual de Ferramentas (Sem suposições inventadas!)
     const toolsSummaryList = document.getElementById('toolsSummaryList');
     if (report.tools.length === 0) {
       toolsSummaryList.innerHTML = `<p class="muted-text">Nenhuma chamada de ferramenta ou deslocamento registado nos blocos analisados.</p>`;
@@ -647,17 +957,23 @@ N49 M30`;
       });
     }
 
-    // Vista de Código Interativa (tocar num bloco inspeciona o Estado Modal exato dessa linha!)
     const codeViewer = document.getElementById('codeViewer');
     const maxPreviewLines = 400;
-    const rowsToRender = report.lineAnnotations.filter(
-      (ln, idx) => idx < maxPreviewLines || ln.issues.length > 0
-    );
+    const maxDomLines = 500;
+    const activeCursorLn = Number(cursorLineInput.value) || 1;
+    const rowsToRender = report.lineAnnotations
+      .filter((ln, idx) => idx < maxPreviewLines || ln.issues.length > 0 || ln.lineNum === activeCursorLn)
+      .slice(0, maxDomLines);
 
     codeViewer.innerHTML = rowsToRender.map((ln) => {
       const hasErr = ln.issues.some((i) => i.severity === 'error');
       const hasWarn = !hasErr && ln.issues.some((i) => i.severity === 'warning');
-      const rowCls = hasErr ? 'has-error' : (hasWarn ? 'has-warning' : '');
+      const isCursor = ln.lineNum === activeCursorLn && activeCursorLn > 1;
+      const rowCls = [
+        hasErr ? 'has-error' : (hasWarn ? 'has-warning' : ''),
+        isCursor ? 'cursor-line' : ''
+      ].filter(Boolean).join(' ');
+
       return `
         <div class="code-line ${rowCls}" data-line-idx="${ln.lineNum - 1}">
           <span class="line-num">${ln.lineNum}</span>
@@ -665,7 +981,7 @@ N49 M30`;
         </div>
       `;
     }).join('') + (report.lineAnnotations.length > maxPreviewLines
-      ? `<div class="code-line"><span class="line-num">…</span><span class="line-text muted-text">Total de ${report.lineAnnotations.length} blocos verificados (mostrados os primeiros ${maxPreviewLines} e todos os blocos com alertas).</span></div>`
+      ? `<div class="code-line"><span class="line-num">…</span><span class="line-text muted-text">Total de ${report.lineAnnotations.length} blocos verificados.</span></div>`
       : '');
 
     codeViewer.querySelectorAll('.code-line[data-line-idx]').forEach((rowEl) => {
@@ -693,7 +1009,7 @@ N49 M30`;
     selectEl.value = val;
   }
 
-  // 6. VERIFICAÇÃO FÍSICA PAINEL MÁQUINA (Estritamente Factual — Zero Suposições Inventadas)
+  // 7. PROTOCOLO FÍSICO PRÉ-ARRANQUE
   function syncChecklistFromReport(report) {
     if (!report || report.tools.length === 0) return;
     const firstTool = report.tools[0];
@@ -721,28 +1037,28 @@ N49 M30`;
     dtgHNum.textContent = String(t);
 
     const zFactDesc = !isNaN(parsedMinZ)
-      ? `Cota Z mínima de corte lida: <strong>Z = ${parsedMinZ.toFixed(3)} mm</strong>. Confere na folha de obra CAM onde está referenciada a origem Z0 em <strong>${escapeHtml(zero)}</strong> e se o comprimento livre da ferramenta fora do cone cobre a profundidade total sem interferência com peça/grampos.`
-      : `Sem cota Z de corte lida nos blocos atuais (excerto parcial ou posicionamento). Confere na folha de obra CAM a referência Z0 em <strong>${escapeHtml(zero)}</strong> e a profundidade máxima da operação.`;
+      ? `Cota Z mínima de corte lida: <strong>Z = ${parsedMinZ.toFixed(3)} mm</strong>. Confere na folha CAM a referência Z0 em <strong>${escapeHtml(zero)}</strong> e se o comprimento livre da ferramenta fora do cone cobre a profundidade total sem interferência.`
+      : `Sem cota Z de corte lida nos blocos atuais. Confere na folha CAM a referência Z0 em <strong>${escapeHtml(zero)}</strong> e a profundidade máxima da operação.`;
 
     const items = [
       {
         id: 'ext_zero',
-        title: `1. Ecrã WORK: Deslocamento comum "00 EXT" verificado?`,
-        desc: `Em <code>OFFSET -> WORK</code>, verifica que <code>00 EXT</code> está a <code>X0.000 Y0.000 Z0.000</code> (qualquer valor introduzido em EXT soma-se a todas as origens G54–G59).`
+        title: `1. Ecrã WORK: Deslocamento comum "00 EXT" verificado`,
+        desc: `Em <code>OFFSET -> WORK</code>, verifica que <code>00 EXT</code> está a <code>X0.000 Y0.000 Z0.000</code>.`
       },
       {
         id: 'work_zero',
-        title: `2. Origem Peça introduzida no registo exato (${escapeHtml(zero)})?`,
+        title: `2. Origem Peça introduzida no registo exato (${escapeHtml(zero)})`,
         desc: `Confirma as coordenadas X, Y e Z gravadas especificamente em <strong>${escapeHtml(zero)}</strong>.`
       },
       {
         id: 'geom_wear_h',
-        title: `3. Tabela OFFSET #${t}: Comprimento GEOM H${t} medido e WEAR H${t} conferido?`,
-        desc: `Confirma que a ferramenta física montada em <strong>T${t}</strong> foi medida na linha <strong>#${t} (GEOM H)</strong> e que o corretor de desgaste <strong>WEAR H${t}</strong> não contém valores residuais da ferramenta anterior (<code>0.000</code> no primeiro corte).`
+        title: `3. Tabela OFFSET #${t}: Comprimento GEOM H${t} medido e WEAR H${t} conferido`,
+        desc: `Confirma que <strong>T${t}</strong> foi medida na linha <strong>#${t} (GEOM H)</strong> e que <strong>WEAR H${t}</strong> não contém desgastes residuais da ferramenta anterior.`
       },
       {
         id: 'depth_clearance',
-        title: `4. Folga axial da ferramenta T${t} / cone verificada face à profundidade Z?`,
+        title: `4. Folga axial da ferramenta T${t} / cone verificada face à profundidade Z`,
         desc: zFactDesc
       }
     ];
@@ -750,19 +1066,19 @@ N49 M30`;
     if (op === 'radius_comp') {
       items.push({
         id: 'radius_d',
-        title: `5. Compensação G41/G42 Ativa: Registo GEOM D${t} e WEAR D${t} coerentes com o CAM?`,
-        desc: `Verifica na folha CAM se o percurso foi pós-processado pelo <strong>centro da fresa</strong> (<code>GEOM D${t} = 0.000</code>) ou pelo <strong>perfil nominal</strong> (<code>GEOM D${t} = Raio da ferramenta</code>), e anula desgastes antigos em <code>WEAR D${t}</code>.`
+        title: `5. Compensação G41/G42: Registo GEOM D${t} e WEAR D${t} coerentes com o CAM`,
+        desc: `Verifica se o percurso foi pós-processado pelo <strong>centro da fresa</strong> (<code>GEOM D${t} = 0.000</code>) ou pelo <strong>perfil nominal</strong> (<code>GEOM D${t} = Raio</code>), e anula desgastes antigos em <code>WEAR D${t}</code>.`
       });
     } else if (op === 'tapping') {
       items.push({
         id: 'tapping_check',
-        title: `5. Roscagem G84: Diâmetro do pré-furo, cota Z livre e lubrificação verificados?`,
-        desc: `Confere o diâmetro real do pré-furo com paquímetro/tampão, profundidade útil do furo cego face ao chanfro do macho em <strong>T${t}</strong> e lubrificação.`
+        title: `5. Roscagem G84: Diâmetro do pré-furo, cota Z livre e lubrificação verificados`,
+        desc: `Confere o diâmetro real do pré-furo com paquímetro/tampão, profundidade útil do furo cego e lubrificação em <strong>T${t}</strong>.`
       });
     } else {
       items.push({
         id: 'tool_phys',
-        title: `5. Geometria real da ferramenta física em T${t} coincide com a folha CAM?`,
+        title: `5. Geometria real da ferramenta física em T${t} coincide com a folha CAM`,
         desc: `Confere diâmetro real, raio de ponta (RC) e estado das arestas da ferramenta montada na posição <strong>T${t}</strong>.`
       });
     }
@@ -770,7 +1086,7 @@ N49 M30`;
     items.push({
       id: 'dist_to_go',
       title: `6. Verificação física em Single Block + POS ALL (DIST TO GO) na aproximação Z`,
-      desc: `Com potenciómetro de rápido reduzido, suspender a descida após ler <code>G43 H${t}</code> e confirmar que a coordenada Z absoluta / <code>DIST TO GO</code> corresponde exatamente à distância física real até à face Z0.`
+      desc: `Com rápido reduzido, suspender a descida após ler <code>G43 H${t}</code> e confirmar que a coordenada Z absoluta / <code>DIST TO GO</code> corresponde exatamente à distância física real até à face Z0.`
     });
 
     return items;
@@ -818,7 +1134,7 @@ N49 M30`;
     renderChecklist();
   });
 
-  // 7. CALCULADORA DE SINCRONISMO G84
+  // 8. CALCULADORA DE SINCRONISMO G84
   function initTapCalculator() {
     const threads = window.FanucAnalyzer.METRIC_THREADS;
     tapThreadSelect.innerHTML = threads.map((t, idx) =>
@@ -848,13 +1164,27 @@ N49 M30`;
   }
 
   function saveDraft() {
-    try { localStorage.setItem('fanuc_guard_draft', gcodeInput.value); } catch (_) {}
+    try {
+      localStorage.setItem('fanuc_guard_draft', gcodeInput.value);
+      localStorage.setItem('fanuc_guard_modal', machineModalInput.value);
+      localStorage.setItem('fanuc_guard_offset', offsetTableInput.value);
+      localStorage.setItem('fanuc_guard_work', workTableInput.value);
+      localStorage.setItem('fanuc_guard_cursor', cursorLineInput.value);
+    } catch (_) {}
   }
 
   function loadDraft() {
     try {
       const saved = localStorage.getItem('fanuc_guard_draft');
       if (saved) gcodeInput.value = saved;
+      const sm = localStorage.getItem('fanuc_guard_modal');
+      if (sm) machineModalInput.value = sm;
+      const so = localStorage.getItem('fanuc_guard_offset');
+      if (so) offsetTableInput.value = so;
+      const sw = localStorage.getItem('fanuc_guard_work');
+      if (sw) workTableInput.value = sw;
+      const sc = localStorage.getItem('fanuc_guard_cursor');
+      if (sc) cursorLineInput.value = sc;
     } catch (_) {}
   }
 
@@ -870,6 +1200,7 @@ N49 M30`;
 
   loadDraft();
   renderChecklist();
+  renderParsedMachineTables();
   initTapCalculator();
 
   if ('serviceWorker' in navigator) {

@@ -81,6 +81,7 @@
     '43.5': { group: '08', canonical: 'G43.5', desc: 'Controlo ponto central ferramenta TCP Tipo 2' },
     '44':   { group: '08', canonical: 'G44', desc: 'Compensação comprimento ferramenta (-)' },
     '49':   { group: '08', canonical: 'G49', desc: 'Cancelamento compensação comprimento' },
+    '49.1': { group: '08', canonical: 'G49.1', desc: 'Cancelamento compensação comprimento TCP' },
     '50':   { group: '11', canonical: 'G50', desc: 'Cancelamento de escala' },
     '51':   { group: '11', canonical: 'G51', desc: 'Escala ON' },
     '50.1': { group: '22', canonical: 'G50.1', desc: 'Cancelamento imagem espelho programável' },
@@ -88,6 +89,7 @@
     '52':   { group: '00', canonical: 'G52', desc: 'Sistema de coordenadas local' },
     '53':   { group: '00', canonical: 'G53', desc: 'Seleção sistema coordenadas máquina' },
     '53.1': { group: '00', canonical: 'G53.1', desc: 'Orientação eixo ferramenta' },
+    '53.2': { group: '00', canonical: 'G53.2', desc: 'Orientação eixo ferramenta com avanço' },
     '54':   { group: '14', canonical: 'G54', desc: 'Coordenada de peça 1 (G54)' },
     '54.1': { group: '14', canonical: 'G54.1', desc: 'Coordenadas de peça adicionais (P1..P48/P300)' },
     '55':   { group: '14', canonical: 'G55', desc: 'Coordenada de peça 2 (G55)' },
@@ -105,6 +107,8 @@
     '67':   { group: '12', canonical: 'G67', desc: 'Cancelamento chamada modal Macro' },
     '68':   { group: '16', canonical: 'G68', desc: 'Rotação sistema coordenadas ON' },
     '68.2': { group: '16', canonical: 'G68.2', desc: 'Plano de trabalho inclinado (3+2 eixos)' },
+    '68.3': { group: '16', canonical: 'G68.3', desc: 'Plano inclinado por direção ferramenta' },
+    '68.4': { group: '16', canonical: 'G68.4', desc: 'Plano de trabalho inclinado incremental' },
     '69':   { group: '16', canonical: 'G69', desc: 'Cancelamento rotação coordenadas' },
     '73':   { group: '09', canonical: 'G73', desc: 'Ciclo furação picagem rápida (quebra-apara)' },
     '74':   { group: '09', canonical: 'G74', desc: 'Ciclo roscagem esquerda' },
@@ -500,8 +504,9 @@
         }
 
         const rawVal = cleanUpper.slice(numStart, pos);
+        const isMacroCallLine = /\bG0*6[56]\b/.test(cleanUpper);
 
-        if (!VALID_ADDRESSES.has(letter)) {
+        if (!VALID_ADDRESSES.has(letter) && !(letter === 'E' && isMacroCallLine)) {
           lexErrors.push({
             code: 'PS0009',
             title: `Endereço "${letter}${rawVal}" inválido em fresagem Fanuc ISO!`,
@@ -596,51 +601,80 @@
     for (let i = 0; i < rawInputLines.length; i++) {
       let cur = rawInputLines[i];
       if (cur.lastIndexOf('(') > cur.lastIndexOf(')')) {
-        // Só unir se existir de facto um fecho ')' nas 1–2 linhas seguintes sem novo '('!
+        // Unir comentário multi-linha preservando o alinhamento exato 1-para-1 do número de linhas!
         if (i + 1 < rawInputLines.length && rawInputLines[i + 1].includes(')') && !rawInputLines[i + 1].includes('(')) {
           cur = cur + ' ' + rawInputLines[i + 1].trim();
+          lines.push(cur);
+          lines.push('');
           i++;
+          continue;
         } else if (
           i + 2 < rawInputLines.length &&
           !rawInputLines[i + 1].includes('(') && !rawInputLines[i + 1].includes(')') &&
           rawInputLines[i + 2].includes(')') && !rawInputLines[i + 2].includes('(')
         ) {
           cur = cur + ' ' + rawInputLines[i + 1].trim() + ' ' + rawInputLines[i + 2].trim();
+          lines.push(cur);
+          lines.push('');
+          lines.push('');
           i += 2;
+          continue;
         }
       }
       lines.push(cur);
     }
 
-    // Determinar tecnicamente se o código analisado é um Programa Completo/Início de Operação ou um Excerto Intermédio!
-    const codeNoComments = lines.map((l) => l.replace(/\([^)]*\)/g, '')).join('\n');
+    // Determinar tecnicamente se o código analisado é um Programa Completo, um Subprograma (M99) ou um Excerto Intermédio!
+    const codeNoComments = lines.map((l) => l.replace(/\([^)]*\)/g, '').replace(/;.*$/, '')).join('\n');
     const hasProgramStart = /(?:^|\n)\s*(?:%|O\d+|\bG49\b|\bG21\b|\bG20\b)/i.test(codeNoComments);
-    const sawAnyM6 = /\bM0*6\b/i.test(codeNoComments);
+    const sawAnyM6 = /\bM0*6\b(?!.*G0*6[56])/i.test(codeNoComments) && lines.some((l) => {
+      const noCmt = l.replace(/\([^)]*\)/g, '').replace(/;.*$/, '');
+      return /\bM0*6\b/i.test(noCmt) && !/\bG0*6[56]\b/i.test(noCmt);
+    });
+    const sawM30OrM02 = lines.some((l) => {
+      const noCmt = l.replace(/\([^)]*\)/g, '').replace(/;.*$/, '');
+      return /\bM0*(?:2|30)\b/i.test(noCmt) && !/\bG0*6[56]\b/i.test(noCmt);
+    });
+    const sawM99 = lines.some((l) => {
+      const noCmt = l.replace(/\([^)]*\)/g, '').replace(/;.*$/, '');
+      return /\bM0*99\b/i.test(noCmt) && !/\bG0*6[56]\b/i.test(noCmt);
+    });
+    const isStandaloneSubprogram = sawM99 && !sawM30OrM02 && !sawAnyM6;
     const isPartialExcerpt = !hasProgramStart && !sawAnyM6;
+    let inheritsModalContext = isPartialExcerpt || isStandaloneSubprogram;
 
     const issues = [];
     const lineAnnotations = [];
     const workOffsetsUsed = new Set();
     const toolsMap = new Map();
+    const subprogCallerSnapshots = new Map(); // subprogram number -> cloned modal state at M98 call site
+    let afterMainProgramEnd = false;
+
+    function isLengthCancelled(g08) {
+      return g08 === 'G49' || g08 === 'G49.1';
+    }
 
     // Estado Modal Completo Fanuc (fiel ao painel MODAL do controlador)
     const modal = {
-      group01_motion: isPartialExcerpt ? null : 'G00',   // G00, G01, G02, G03
-      group02_plane: 'G17',                              // G17, G18, G19
-      group03_absInc: isPartialExcerpt ? null : 'G90',   // G90, G91
-      group05_feed: 'G94',                               // G93, G94, G95
-      group06_units: 'G21',                              // G20, G21
-      group07_cutterComp: 'G40',                         // G40, G41, G42
-      group08_lengthComp: isPartialExcerpt ? null : 'G49', // G43, G44, G49, G43.4
-      group09_canned: 'G80',                             // G80, G73..G89
-      group10_return: 'G98',                             // G98, G99
-      group11_scaling: 'G50',                            // G50, G51
-      group14_wcs: null,                                 // G54..G59, G54.1 P..
-      group15_cutMode: 'G64',                            // G61..G64
-      group16_rotation: 'G69',                           // G68, G68.2, G69
+      group01_motion: inheritsModalContext ? null : 'G00',   // G00, G01, G02, G03
+      group02_plane: 'G17',                                  // G17, G18, G19
+      group03_absInc: inheritsModalContext ? null : 'G90',   // G90, G91
+      group05_feed: 'G94',                                   // G93, G94, G95
+      group06_units: 'G21',                                  // G20, G21
+      group07_cutterComp: 'G40',                             // G40, G41, G42
+      group08_lengthComp: inheritsModalContext ? null : 'G49', // G43, G44, G49, G43.4, G49.1
+      group09_canned: 'G80',                                 // G80, G73..G89
+      group10_return: 'G98',                                 // G98, G99
+      group11_scaling: 'G50',                                // G50, G51
+      group12_macroModal: 'G67',                             // G66, G67
+      group14_wcs: null,                                     // G54..G59, G54.1 P..
+      group15_cutMode: 'G64',                                // G61..G64
+      group16_rotation: 'G69',                               // G68, G68.2, G69
 
-      aiccActive: false,          // G05.1 Q1 ativo
-      spindleState: isPartialExcerpt ? null : 'M05', // M03, M04, M05
+      aiccActive: false,          // G05.1 Q1 ou G05 P10000 ativo
+      probeActive: false,         // G65 P9832 (Sonda Renishaw ON)
+      g52Active: false,           // Deslocamento local G52 não nulo ativo
+      spindleState: inheritsModalContext ? null : 'M05', // M03, M04, M05
       coolantState: 'M09',
       rigidTapM29: false,
       m29Rpm: null,
@@ -749,6 +783,21 @@
       if (oWord && !programNumber) {
         programNumber = 'O' + String(Math.trunc(oWord.numVal)).padStart(4, '0');
         if (lexed.comments.length > 0) programComment = lexed.comments[0];
+      } else if (oWord && afterMainProgramEnd) {
+        const subNum = Math.trunc(oWord.numVal);
+        const callerSnap = subprogCallerSnapshots.get(subNum);
+        if (callerSnap) {
+          Object.assign(modal, callerSnap);
+          inheritsModalContext = false;
+        } else {
+          inheritsModalContext = true;
+          modal.group08_lengthComp = null;
+          modal.spindleState = null;
+          modal.group01_motion = null;
+          modal.group03_absInc = null;
+        }
+        warnedMissingWcs = false;
+        warnedMissingG43 = false;
       } else if (!programComment && index < 4 && lexed.comments.length > 0 && words.every((w) => w.letter === 'N')) {
         programComment = lexed.comments[0];
       }
@@ -821,10 +870,15 @@
       const isG10 = hasOneShot('G10');
       const isG28 = hasOneShot('G28');
       const isG30 = hasOneShot('G30');
+      const isG31 = hasOneShot('G31');
       const isG52 = hasOneShot('G52');
       const isG53 = hasOneShot('G53');
       const isG65 = hasOneShot('G65');
       const isG92 = hasOneShot('G92');
+      const isMacroCall = isG65 || groupsSeenInBlock.get('12') === 'G66';
+      const lWord = firstByLetter('L');
+      const isG10Param = isG10 && lWord && (Math.trunc(lWord.numVal) === 50 || Math.trunc(lWord.numVal) === 52);
+      const effectiveCanned = groupsSeenInBlock.get('09') || (groupsSeenInBlock.has('01') ? 'G80' : modal.group09_canned);
 
       // Conflito crítico Grupo 01 (G00..G03) + Grupo 09 (Ciclo Fixo G73..G89) no mesmo bloco!
       if (groupsSeenInBlock.has('01') && groupsSeenInBlock.has('09') && groupsSeenInBlock.get('09') !== 'G80') {
@@ -845,7 +899,12 @@
       // =========================================================================
       words.forEach((w) => {
         // 2a) Endereços inteiros estritos que geram Alarme PS0007 se tiverem '.'
-        if (INTEGER_ONLY_ADDRESSES.has(w.letter) && w.hasDot) {
+        // Nota: Em G65/G66, as letras T, H, D, M, S são argumentos locais (#20,#11,#7,#13,#19) e ACEITAM decimais (ex: D40.0 H0.2)!
+        const isStrictIntAddr = isMacroCall
+          ? (w.letter === 'O' || w.letter === 'N' || w.letter === 'L')
+          : INTEGER_ONLY_ADDRESSES.has(w.letter);
+
+        if (isStrictIntAddr && w.hasDot) {
           pushIssue(
             lineIssues,
             'error',
@@ -858,8 +917,8 @@
           );
         }
 
-        // Endereço P: proíbe ponto decimal em G04 P..., G54.1 P..., M98 P..., G82/G88/G89 P..., G05 P...
-        if (w.letter === 'P' && w.hasDot && !isG10 && !isG65) {
+        // Endereço P: proíbe SEMPRE ponto decimal (G04 P, G54.1 P, M98 P, G65/G66 P, G10 P, G82/G88/G89/G76 P, G05 P)
+        if (w.letter === 'P' && w.hasDot) {
           pushIssue(
             lineIssues,
             'error',
@@ -867,15 +926,15 @@
             lineNum,
             rawLine,
             `Ponto decimal proibido em "${w.rawWord}"!`,
-            `Em G04 (temporização em ms), G54.1 P1..P48, ciclos fixos e M98, o endereço P não aceita ponto decimal (Alarme Fanuc PS0007).`,
+            `Em G04 (temporização em ms), G54.1 P1..P48, G65/G66, G10, ciclos fixos e M98, o endereço P exige número inteiro (Alarme Fanuc PS0007).`,
             isG04
               ? `Usa inteiro em milissegundos (ex: G04 P${Math.round(w.numVal * 1000)}) ou usa endereço X com ponto em segundos (G04 X${w.rawVal}).`
               : `Escreve P como inteiro: "P${Math.trunc(w.numVal)}".`
           );
         }
 
-        // Endereço Q em G05.1 Q1 / Q0: Q é inteiro estrito (com ponto dá PS0007!)
-        if (w.letter === 'Q' && isG05_1 && w.hasDot) {
+        // Endereços Q e R em G05.1 Q1 R1..R10: inteiros estritos sem ponto decimal!
+        if ((w.letter === 'Q' || w.letter === 'R') && isG05_1 && w.hasDot) {
           pushIssue(
             lineIssues,
             'error',
@@ -883,14 +942,31 @@
             lineNum,
             rawLine,
             `Ponto decimal inválido em "G05.1 ${w.rawWord}"!`,
-            `No controlo AICC (G05.1), o argumento Q só aceita os inteiros Q1 (ligar) ou Q0 (desligar) sem ponto decimal (Alarme PS0007).`,
-            `Altera para "G05.1 Q${Math.trunc(w.numVal)}".`
+            `No controlo AICC (G05.1), Q0/Q1 e o nível de precisão R1..R10 são inteiros sem ponto decimal (Alarme PS0007).`,
+            `Altera para "${w.letter}${Math.trunc(w.numVal)}".`
+          );
+        }
+
+        // Endereço K em Ciclos Fixos (G73..G89): K é contador inteiro de repetições (proíbe ponto decimal PS0007!)
+        if (w.letter === 'K' && effectiveCanned !== 'G80' && !isMacroCall && w.hasDot) {
+          pushIssue(
+            lineIssues,
+            'error',
+            'PS0007',
+            lineNum,
+            rawLine,
+            `Ponto decimal proibido no contador de repetições "${w.rawWord}" em ${effectiveCanned}!`,
+            `Nos ciclos fixos Fanuc (G73–G89), o endereço K define o número inteiro de repetições do furo (ex: K0 ou K4) e gera Alarme PS0007 se tiver ponto decimal.`,
+            `Escreve K como número inteiro: "K${Math.trunc(w.numVal)}".`
           );
         }
 
         // 2b) Omissão de ponto decimal em coordenadas / cotas (Parâm. 3401#0 DPI = 0 standard Fanuc)
-        if (!settings.calculatorDecimal && !isG10) {
-          if (METRIC_DOT_ADDRESSES.has(w.letter) && !w.hasDot && w.numVal !== 0) {
+        if (!settings.calculatorDecimal && !isG10Param) {
+          const isAiccPrecisionR = isG05_1 && w.letter === 'R';
+          const isCannedRepeatK = effectiveCanned !== 'G80' && !isMacroCall && w.letter === 'K';
+
+          if (METRIC_DOT_ADDRESSES.has(w.letter) && !isAiccPrecisionR && !isCannedRepeatK && !w.hasDot && w.numVal !== 0) {
             // Exceção G04 X1000 (1000 ms), mas avisar do valor interpretado
             if (isG04 && w.letter === 'X') {
               pushIssue(
@@ -923,8 +999,7 @@
           }
 
           // Q sem ponto num ciclo de picagem G73 / G83 / G76 -> Q3 vale 0.003 mm!
-          const effectiveCanned = groupsSeenInBlock.get('09') || modal.group09_canned;
-          if (w.letter === 'Q' && !isG05_1 && !isG05 && (effectiveCanned === 'G83' || effectiveCanned === 'G73' || effectiveCanned === 'G76')) {
+          if (w.letter === 'Q' && !isG05_1 && !isG05 && !isMacroCall && (effectiveCanned === 'G83' || effectiveCanned === 'G73' || effectiveCanned === 'G76')) {
             if (!w.hasDot && w.numVal !== 0) {
               pushIssue(
                 lineIssues,
@@ -957,7 +1032,7 @@
       }
 
       // =========================================================================
-      // 3. CONTROLO AICC (G05.1 Q1 / Q0) — REGRAS TÉCNICAS FANUC PS5110
+      // 3. CONTROLO AICC / HPCC (G05.1 / G05), G10, G52 E MACRO / SONDA (G65/G66)
       // =========================================================================
       if (isG05_1) {
         if (!qWord || (qWord.numVal !== 0 && qWord.numVal !== 1)) {
@@ -969,10 +1044,25 @@
             rawLine,
             `Comando G05.1 sem argumento Q0 ou Q1 válido!`,
             `O modo AI Contour Control exige "G05.1 Q1" para ativar ou "G05.1 Q0" para cancelar.`,
-            `Especifica G05.1 Q1 ou G05.1 Q0 num bloco isolado.`
+            `Especifica G05.1 Q1 (opcionalmente R1..R10) ou G05.1 Q0 num bloco isolado.`
           );
         } else {
-          const otherWords = words.filter((w) => w.letter !== 'N' && w.letter !== 'G' && w.letter !== 'Q');
+          const qInt = Math.trunc(qWord.numVal);
+          if (qInt === 1 && rWord && (rWord.numVal < 1 || rWord.numVal > 10)) {
+            pushIssue(
+              lineIssues,
+              'error',
+              'PS5110',
+              lineNum,
+              rawLine,
+              `Nível de precisão "${rWord.rawWord}" inválido em G05.1 Q1 (gama permitida: R1..R10)!`,
+              `Na Fanuc 0i-MF/31i-MB, o nível de precisão AICC-II / Nano Smoothing aceita apenas inteiros de R1 a R10.`,
+              `Escolhe um nível entre R1 e R10 (ex: G05.1 Q1 R5).`
+            );
+          }
+          const otherWords = words.filter(
+            (w) => w.letter !== 'N' && w.letter !== 'G' && w.letter !== 'Q' && !(qInt === 1 && w.letter === 'R')
+          );
           if (otherWords.length > 0 || gEntries.length > 1) {
             pushIssue(
               lineIssues,
@@ -980,23 +1070,180 @@
               'PS5110',
               lineNum,
               rawLine,
-              `G05.1 Q${Math.trunc(qWord.numVal)} não deve partilhar o bloco com outros comandos!`,
+              `G05.1 Q${qInt} não deve partilhar o bloco com outros comandos!`,
               `Na Fanuc (0i-MF/31i-MB), G05.1 Q1 e G05.1 Q0 devem ser comandados num bloco próprio isolado para evitar Alarme PS5110.`,
-              `Coloca "G05.1 Q${Math.trunc(qWord.numVal)}" numa linha separada.`
+              `Coloca "G05.1 Q${qInt}${qInt === 1 && rWord ? ' R' + Math.trunc(rWord.numVal) : ''}" numa linha separada.`
             );
           }
-          modal.aiccActive = (Math.trunc(qWord.numVal) === 1);
+          modal.aiccActive = (qInt === 1);
+        }
+      }
+
+      if (isG05 && pWord) {
+        const pInt = Math.trunc(pWord.numVal);
+        if (pInt === 10000) modal.aiccActive = true;
+        else if (pInt === 0) modal.aiccActive = false;
+      }
+
+      if (isG10) {
+        if (!lWord) {
+          pushIssue(
+            lineIssues,
+            'error',
+            'PS0009',
+            lineNum,
+            rawLine,
+            `Comando G10 sem endereço L de seleção de tabela!`,
+            `G10 exige L2 (origens G54–G59), L20 (origens G54.1), L10/L11 (altura H) ou L12/L13 (raio D).`,
+            `Especifica o registo L correspondente (ex: G10 L2 P1 X... Y... Z...).`
+          );
+        } else {
+          const lInt = Math.trunc(lWord.numVal);
+          const validL = new Set([2, 10, 11, 12, 13, 20, 50, 52]);
+          if (!validL.has(lInt)) {
+            pushIssue(
+              lineIssues,
+              'warning',
+              'G10-L',
+              lineNum,
+              rawLine,
+              `Registo "L${lInt}" incomum em G10!`,
+              `Em fresagem Fanuc standard usam-se L2 (G54–G59), L20 (G54.1), L10/L11 (H) e L12/L13 (D).`,
+              `Confirma o formato G10 no manual da máquina.`
+            );
+          }
+          if (lInt === 2 && pWord) {
+            const pInt = Math.trunc(pWord.numVal);
+            if (pInt >= 1 && pInt <= 6) workOffsetsUsed.add(`G${53 + pInt}`);
+          } else if (lInt === 20 && pWord) {
+            const pInt = Math.trunc(pWord.numVal);
+            if (pInt >= 1 && pInt <= 300) workOffsetsUsed.add(`G54.1 P${pInt}`);
+          }
+        }
+      }
+
+      if (isG52 && (xWord || yWord || zWord)) {
+        const hasNonZeroShift = [xWord, yWord, zWord].some((w) => w && Math.abs(w.numVal) > 1e-6);
+        const allSpecifiedZero = [xWord, yWord, zWord].filter(Boolean).every((w) => Math.abs(w.numVal) <= 1e-6);
+        if (hasNonZeroShift) modal.g52Active = true;
+        else if (allSpecifiedZero) modal.g52Active = false;
+      }
+
+      if (isMacroCall) {
+        if (!pWord) {
+          pushIssue(
+            lineIssues,
+            'error',
+            'PS0115',
+            lineNum,
+            rawLine,
+            `Chamada de Macro (${isG65 ? 'G65' : 'G66'}) sem número de programa P especificado!`,
+            `O comando ${isG65 ? 'G65' : 'G66'} exige o endereço P indicando o número da macro a invocar (ex: G65 P9810 ...).`,
+            `Adiciona o endereço P com o número da macro.`
+          );
+        } else {
+          const macroP = Math.trunc(pWord.numVal);
+          // Ciclos industriais de sonda Renishaw Inspection Plus (P9810, P9811, P9812, P9814, P9821..P9823, P9832, P9833)
+          if (macroP === 9832) {
+            if (modal.spindleState === 'M03' || modal.spindleState === 'M04') {
+              pushIssue(
+                lineIssues,
+                'error',
+                'PROBE-SPIN-CRASH',
+                lineNum,
+                rawLine,
+                `DESTRUIÇÃO DA SONDA: Ativação G65 P9832 com o spindle em rotação (${modal.spindleState})!`,
+                `A sonda de medição nunca pode rodar em M03/M04!`,
+                `Pára imediatamente o spindle (M05) e remove qualquer comando M03/M04 na operação da sonda.`
+              );
+            }
+            modal.probeActive = true;
+          } else if (macroP === 9833) {
+            modal.probeActive = false;
+          } else if (macroP === 9810) {
+            // Movimento protegido Renishaw G65 P9810 X.. Y.. Z.. F..
+            if (!inheritsModalContext && isLengthCancelled(modal.group08_lengthComp) && (zWord || xWord || yWord) && !warnedMissingG43) {
+              pushIssue(
+                lineIssues,
+                'error',
+                'G49-CRASH',
+                lineNum,
+                rawLine,
+                `Movimento protegido da sonda (G65 P9810) com compensação de altura CANCELADA (${modal.group08_lengthComp})!`,
+                `A sonda vai deslocar-se sem descontar o seu comprimento H${modal.spindleTool || '?'} -> colisão direta!`,
+                `Ativa "G43 H${modal.spindleTool || 1} Z..." antes de G65 P9810.`
+              );
+              warnedMissingG43 = true;
+            }
+            if (!inheritsModalContext && !modal.probeActive) {
+              pushIssue(
+                lineIssues,
+                'warning',
+                'PROBE-NO-P9832',
+                lineNum,
+                rawLine,
+                `Movimento protegido G65 P9810 chamado sem ligar previamente a sonda (G65 P9832)!`,
+                `Se o sinal ótico/rádio da sonda estiver desligado, o movimento protegido não deteta deflexão do apalpador!`,
+                `Adiciona "G65 P9832" antes de iniciar o posicionamento P9810.`
+              );
+            }
+            if (fWord && fWord.numVal > 0) modal.activeF = fWord.numVal;
+            if (!inheritsModalContext && (!modal.activeF || modal.activeF <= 0)) {
+              pushIssue(
+                lineIssues,
+                'error',
+                'PS0011',
+                lineNum,
+                rawLine,
+                `Movimento protegido Renishaw (G65 P9810) sem avanço F definido!`,
+                `Na primeira chamada G65 P9810 é obrigatório especificar o avanço F (ex: F3000.).`,
+                `Adiciona F ao bloco G65 P9810.`
+              );
+            }
+            if (modal.group03_absInc === 'G90' || modal.group03_absInc === null) {
+              if (xWord) modal.posX = xWord.numVal;
+              if (yWord) modal.posY = yWord.numVal;
+              if (zWord) modal.posZ = zWord.numVal;
+            }
+          } else if ([9811, 9812, 9814, 9815, 9816, 9821, 9822, 9823].includes(macroP)) {
+            if (modal.spindleState === 'M03' || modal.spindleState === 'M04') {
+              pushIssue(
+                lineIssues,
+                'error',
+                'PROBE-SPIN-CRASH',
+                lineNum,
+                rawLine,
+                `Ciclo de medição Renishaw P${macroP} com o spindle a rodar (${modal.spindleState})!`,
+                `Executar palpagem com rotação destrói o estilete/sonda imediatamente.`,
+                `Remove M03/M04 na ferramenta da sonda.`
+              );
+            }
+            if (!inheritsModalContext && !modal.probeActive) {
+              pushIssue(
+                lineIssues,
+                'warning',
+                'PROBE-NO-P9832',
+                lineNum,
+                rawLine,
+                `Ciclo de medição Renishaw (G65 P${macroP}) sem ativação prévia G65 P9832!`,
+                `Falta ligar o transmissor da sonda com G65 P9832 antes de medir.`,
+                `Adiciona "G65 P9832" após o posicionamento seguro em Z.`
+              );
+            }
+          }
         }
       }
 
       // =========================================================================
-      // 4. TROCA DE FERRAMENTA (M06) E GESTÃO DE MAGAZINE PRÉ-INDEXADO (T)
+      // 4. TROCA DE FERRAMENTA (M06), SUBPROGRAMAS (M98) E MAGAZINE (T)
+      //    (Ignorado em G65/G66 onde T e M são argumentos locais #20 e #13!)
       // =========================================================================
-      const hasM6 = mWords.some((mw) => Math.trunc(mw.numVal) === 6);
-      const hasM29 = mWords.some((mw) => Math.trunc(mw.numVal) === 29);
-      const hasM30OrM2 = mWords.some((mw) => Math.trunc(mw.numVal) === 30 || Math.trunc(mw.numVal) === 2);
+      const hasM6 = !isMacroCall && mWords.some((mw) => Math.trunc(mw.numVal) === 6);
+      const hasM29 = !isMacroCall && mWords.some((mw) => Math.trunc(mw.numVal) === 29);
+      const hasM98 = !isMacroCall && mWords.some((mw) => Math.trunc(mw.numVal) === 98);
+      const hasM30OrM2 = !isMacroCall && mWords.some((mw) => Math.trunc(mw.numVal) === 30 || Math.trunc(mw.numVal) === 2);
 
-      if (tWords.length > 0) {
+      if (!isMacroCall && tWords.length > 0) {
         const lastT = Math.trunc(tWords[tWords.length - 1].numVal);
         modal.preStagedTool = lastT;
         if (!sawAnyM6) {
@@ -1007,8 +1254,30 @@
         }
       }
 
+      if (hasM98) {
+        if (!pWord) {
+          pushIssue(
+            lineIssues,
+            'error',
+            'PS0076',
+            lineNum,
+            rawLine,
+            `Chamada de subprograma M98 sem endereço P (Alarme PS0076)!`,
+            `O comando M98 exige o número do subprograma no endereço P (ex: M98 P1000 ou M98 P1000 L4).`,
+            `Adiciona P com o número do subprograma.`
+          );
+        } else {
+          const rawP = Math.trunc(pWord.numVal);
+          const snapCopy = Object.assign({}, modal);
+          subprogCallerSnapshots.set(rawP, snapCopy);
+          if (rawP > 9999) {
+            subprogCallerSnapshots.set(rawP % 10000, snapCopy);
+          }
+        }
+      }
+
       if (hasM6) {
-        // Verificar estados proibidos durante M06: G05.1 Q1, G41/G42, Ciclos Fixos, G68, G51
+        // Verificar estados proibidos ou perigosos durante M06
         if (modal.aiccActive) {
           pushIssue(
             lineIssues,
@@ -1016,11 +1285,24 @@
             'PS5110',
             lineNum,
             rawLine,
-            `Troca de ferramenta M06 com AI Contour Control (G05.1 Q1) ainda ativo!`,
+            `Troca de ferramenta M06 com AI Contour Control (G05.1 Q1 / G05) ainda ativo!`,
             `Executar M06 sem cancelar previamente G05.1 Q1 gera Alarme Fanuc PS5110 (Improper G-code in AICC mode).`,
             `Adiciona "G05.1 Q0" antes da retração e troca de ferramenta.`
           );
           modal.aiccActive = false;
+        }
+        if (modal.probeActive) {
+          pushIssue(
+            lineIssues,
+            'warning',
+            'PROBE-OPEN-P9833',
+            lineNum,
+            rawLine,
+            `Troca de ferramenta M06 sem desligar a sonda de medição (falta G65 P9833)!`,
+            `A sonda foi ligada com G65 P9832 e vai ser guardada no magazine ainda ligada.`,
+            `Adiciona "G65 P9833" antes de retrair e trocar de ferramenta.`
+          );
+          modal.probeActive = false;
         }
         if (modal.group07_cutterComp !== 'G40' && groupsSeenInBlock.get('07') !== 'G40') {
           pushIssue(
@@ -1072,6 +1354,42 @@
             `Adiciona G50 antes de M06.`
           );
         }
+        if (modal.g52Active) {
+          pushIssue(
+            lineIssues,
+            'warning',
+            'G52-M06',
+            lineNum,
+            rawLine,
+            `Troca M06 com deslocamento de sistema local (G52) ainda ativo!`,
+            `O offset local G52 não foi anulado com "G52 X0. Y0. Z0." e vai deslocar a origem da próxima ferramenta!`,
+            `Cancela com "G52 X0. Y0. Z0." antes da troca M06.`
+          );
+        }
+        if (modal.group02_plane !== 'G17' && groupsSeenInBlock.get('02') !== 'G17') {
+          pushIssue(
+            lineIssues,
+            'warning',
+            'G17-M06',
+            lineNum,
+            rawLine,
+            `Troca M06 com plano ${modal.group02_plane} ativo (não reposto para G17)!`,
+            `A operação anterior deixou ${modal.group02_plane} selecionado; a próxima ferramenta herdará esse plano se não declarar G17.`,
+            `Repõe G17 antes ou logo após a troca de ferramenta.`
+          );
+        }
+        if (modal.group05_feed === 'G95' && groupsSeenInBlock.get('05') !== 'G94') {
+          pushIssue(
+            lineIssues,
+            'warning',
+            'G95-M06',
+            lineNum,
+            rawLine,
+            `Troca M06 com modo de avanço por rotação (G95) ainda ativo!`,
+            `Ficou G95 ativo (ex: de roscagem anterior). Se a próxima ferramenta programar F1500. assumindo G94 (mm/min), a máquina disparará a 1500 mm/rotação!`,
+            `Repõe explicitamente "G94" após G84/G74 ou no cabeçalho da ferramenta seguinte.`
+          );
+        }
 
         if (modal.preStagedTool !== null) {
           modal.spindleTool = modal.preStagedTool;
@@ -1089,6 +1407,7 @@
         }
 
         // Após M06, exigir nova compensação de altura e rotação
+        inheritsModalContext = false;
         modal.group08_lengthComp = 'G49';
         modal.activeH = null;
         modal.activeD = null;
@@ -1190,7 +1509,7 @@
           case '08':
             if (info.canonical === 'G43' || info.canonical === 'G44' || info.canonical === 'G43.4' || info.canonical === 'G43.5') {
               activatedLengthCompThisBlock = true;
-            } else if (info.canonical === 'G49') {
+            } else if (isLengthCancelled(info.canonical)) {
               modal.activeH = null;
             }
             modal.group08_lengthComp = info.canonical;
@@ -1233,6 +1552,9 @@
             break;
           case '11':
             modal.group11_scaling = info.canonical;
+            break;
+          case '12':
+            modal.group12_macroModal = info.canonical;
             break;
           case '14':
             if (key === '54.1') {
@@ -1283,11 +1605,12 @@
 
       // =========================================================================
       // 6. ATUALIZAÇÃO DE S, F, M, H, D E VALIDAÇÕES DE COMPENSAÇÃO
+      //    (Em G65/G66, S/F/M/H/D são argumentos locais de Macro e não alteram estado CNC!)
       // =========================================================================
-      if (sWord && !isG92) {
+      if (!isMacroCall && sWord && !isG92) {
         modal.activeS = sWord.numVal;
       }
-      if (fWord && !isG04) {
+      if (!isMacroCall && fWord && !isG04) {
         modal.activeF = fWord.numVal;
       }
 
@@ -1320,14 +1643,32 @@
         }
       }
 
-      mWords.forEach((mw) => {
-        const mInt = Math.trunc(mw.numVal);
-        if (mInt === 3) modal.spindleState = 'M03';
-        else if (mInt === 4) modal.spindleState = 'M04';
-        else if (mInt === 5 || mInt === 19 || mInt === 0) modal.spindleState = 'M05';
-        else if (mInt === 7 || mInt === 8) modal.coolantState = `M0${mInt}`;
-        else if (mInt === 9) modal.coolantState = 'M09';
-      });
+      if (!isMacroCall) {
+        mWords.forEach((mw) => {
+          const mInt = Math.trunc(mw.numVal);
+          if (mInt === 3 || mInt === 4) {
+            modal.spindleState = mInt === 3 ? 'M03' : 'M04';
+            if (modal.probeActive) {
+              pushIssue(
+                lineIssues,
+                'error',
+                'PROBE-SPIN-CRASH',
+                lineNum,
+                rawLine,
+                `DESTRUIÇÃO DA SONDA: Comando ${modal.spindleState} com sonda de medição ativa (G65 P9832)!`,
+                `Ligar rotação da árvore com a sonda ativa destrói o apalpador!`,
+                `Remove imediatamente ${modal.spindleState} da operação de medição.`
+              );
+            }
+          } else if (mInt === 5 || mInt === 19 || mInt === 0) {
+            modal.spindleState = 'M05';
+          } else if (mInt === 7 || mInt === 8) {
+            modal.coolantState = `M0${mInt}`;
+          } else if (mInt === 9) {
+            modal.coolantState = 'M09';
+          }
+        });
+      }
 
       if (hasM30OrM2) {
         if (modal.aiccActive) {
@@ -1340,6 +1681,31 @@
             `Fim de programa (M30/M02) com G05.1 Q1 ainda ativo!`,
             `É recomendável desligar explicitamente G05.1 Q0 antes de M30.`,
             `Adiciona "G05.1 Q0" antes de M30.`
+          );
+        }
+        if (modal.probeActive) {
+          pushIssue(
+            lineIssues,
+            'warning',
+            'PROBE-OPEN-P9833',
+            lineNum,
+            rawLine,
+            `Fim de programa (M30/M02) com sonda de medição ainda ligada (falta G65 P9833)!`,
+            `A sonda ficou ativa desde G65 P9832, consumindo bateria e mantendo o canal ótico aberto.`,
+            `Adiciona "G65 P9833" antes de terminar o programa.`
+          );
+          modal.probeActive = false;
+        }
+        if (modal.g52Active) {
+          pushIssue(
+            lineIssues,
+            'warning',
+            'G52-END',
+            lineNum,
+            rawLine,
+            `Fim de programa com sistema de coordenadas local G52 ativo!`,
+            `Anula sempre o deslocamento local com "G52 X0. Y0. Z0." antes de M30.`,
+            `Adiciona "G52 X0. Y0. Z0." antes de M30.`
           );
         }
         if (modal.group07_cutterComp !== 'G40') {
@@ -1366,19 +1732,20 @@
             `Adiciona G69 antes de M30.`
           );
         }
+        afterMainProgramEnd = true;
       }
 
-      // Validação técnica de H e G43/G44
-      if (hWords.length > 0) {
+      // Validação técnica de H e G43/G44 (apenas fora de argumentos G65/G66!)
+      if (!isMacroCall && hWords.length > 0) {
         const newH = Math.trunc(hWords[hWords.length - 1].numVal);
-        if (!activatedLengthCompThisBlock && modal.group08_lengthComp === 'G49') {
+        if (!activatedLengthCompThisBlock && isLengthCancelled(modal.group08_lengthComp)) {
           pushIssue(
             lineIssues,
             'error',
             'G43-MISS',
             lineNum,
             rawLine,
-            `Endereço "H${newH}" programado sem G43 ativo (Grupo 08 está em G49)!`,
+            `Endereço "H${newH}" programado sem G43 ativo (Grupo 08 está em ${modal.group08_lengthComp})!`,
             `Escrever H${newH} sem comandar G43 não ativa a compensação de comprimento na Fanuc — a ferramenta move sem descontar a altura!`,
             `Adiciona G43 ao bloco: "G43 H${newH} Z...".`
           );
@@ -1435,7 +1802,7 @@
       }
 
       // Validação técnica de D e G41/G42 (Alarmes PS0034..PS0038)
-      if (dWords.length > 0) {
+      if (!isMacroCall && dWords.length > 0) {
         modal.activeD = Math.trunc(dWords[dWords.length - 1].numVal);
       }
 
@@ -1552,6 +1919,17 @@
             `Na Fanuc, ${cmdName} passa PRIMEIRO pelo ponto intermédio programado no sistema atual! Em G90, "${cmdName} ${zWord.rawWord}" faz a ferramenta mergulhar em rápido até Z=${zWord.numVal} da peça (${modal.group14_wcs || 'origem ativa'}) antes de subir ao zero máquina!`,
             `Altera obrigatoriamente para incremental: "G91 ${cmdName} Z0." (e repõe G90 no bloco seguinte!) ou usa "G53 G90 Z0.".`
           );
+        } else if (modal.group03_absInc === 'G90' && zWord && modal.posZ !== null && zWord.numVal < modal.posZ) {
+          pushIssue(
+            lineIssues,
+            'warning',
+            'G28-G90-DROP',
+            lineNum,
+            rawLine,
+            `"${cmdName} ${zWord.rawWord}" em G90 faz a ferramenta DESCER primeiro de Z=${modal.posZ} para Z=${zWord.numVal} antes de subir ao Home!`,
+            `Em G90, ${cmdName} atravessa primeiro a cota intermédia absoluta Z=${zWord.numVal} antes do zero máquina.`,
+            `Usa "G91 ${cmdName} Z0." seguido de "G90" para subir diretamente.`
+          );
         } else if (modal.group03_absInc === 'G90' && (xWord || yWord)) {
           pushIssue(
             lineIssues,
@@ -1639,7 +2017,7 @@
 
       if (currentToolObj) {
         if (!currentToolObj.firstLine) currentToolObj.firstLine = lineNum;
-        if (modal.activeH !== null && modal.group08_lengthComp !== 'G49') {
+        if (modal.activeH !== null && modal.group08_lengthComp && !isLengthCancelled(modal.group08_lengthComp)) {
           currentToolObj.hOffsets.add(modal.activeH);
           currentToolObj.hasLengthComp = true;
         }
@@ -1652,17 +2030,35 @@
         }
         if (modal.group14_wcs) currentToolObj.workOffsets.add(modal.group14_wcs);
         if (modal.activeS !== null && modal.activeS > currentToolObj.maxS) currentToolObj.maxS = modal.activeS;
-        if (fWord && !isG04 && fWord.numVal > 0) {
+        if (!isMacroCall && fWord && !isG04 && fWord.numVal > 0) {
           if (fWord.numVal < currentToolObj.minF) currentToolObj.minF = fWord.numVal;
           if (fWord.numVal > currentToolObj.maxF) currentToolObj.maxF = fWord.numVal;
         }
       }
 
-      const isNormalWorkMove = (hasAxisWords || iWord || jWord || kWord) && !isG28 && !isG30 && !isG53 && !isG52 && !isG92 && !isG04 && !isG10 && !gEntries.some((e) => e.info.canonical === 'G68' || e.info.canonical === 'G51');
+      const NON_WORK_MOVE_GCODES = new Set(['G68', 'G68.2', 'G68.3', 'G68.4', 'G53.1', 'G53.2', 'G51', 'G51.1', 'G50.1']);
+      const isNormalWorkMove =
+        !isMacroCall &&
+        (hasAxisWords || iWord || jWord || (kWord && modal.group09_canned === 'G80' && !groupsSeenInBlock.has('09'))) &&
+        !isG28 && !isG30 && !isG53 && !isG52 && !isG92 && !isG04 && !isG10 &&
+        !gEntries.some((e) => NON_WORK_MOVE_GCODES.has(e.info.canonical));
+
+      if (isG31 && (modal.spindleState === 'M03' || modal.spindleState === 'M04')) {
+        pushIssue(
+          lineIssues,
+          'error',
+          'PROBE-SPIN-CRASH',
+          lineNum,
+          rawLine,
+          `DESTRUIÇÃO DA SONDA: Movimento G31 (Skip) com spindle em rotação (${modal.spindleState})!`,
+          `A função de apalpagem G31 nunca pode ser executada com rotação ativa.`,
+          `Desliga o spindle (M05) antes de usar G31.`
+        );
+      }
 
       if (isNormalWorkMove) {
-        // Verificar G54..G59 (apenas se NÃO for excerto intermédio onde G54 estava antes!)
-        if (!modal.group14_wcs && !isPartialExcerpt && !warnedMissingWcs) {
+        // Verificar G54..G59 (apenas se NÃO for excerto ou subprograma onde G54 estava antes!)
+        if (!modal.group14_wcs && !inheritsModalContext && !warnedMissingWcs) {
           pushIssue(
             lineIssues,
             'warning',
@@ -1676,16 +2072,16 @@
           warnedMissingWcs = true;
         }
 
-        // Verificar compensação de comprimento G43 em movimentos Z ou de corte (quando o início da ferramenta foi visto!)
-        const isCuttingMove = (modal.group01_motion === 'G01' || modal.group01_motion === 'G02' || modal.group01_motion === 'G03') && modal.group09_canned === 'G80';
-        if (!isPartialExcerpt && modal.group08_lengthComp === 'G49' && (zWord || isCuttingMove || modal.group09_canned !== 'G80') && !warnedMissingG43) {
+        // Verificar compensação de comprimento G43 em movimentos Z ou de corte (quando G49/G49.1 está ativo!)
+        const isCuttingMove = (modal.group01_motion === 'G01' || modal.group01_motion === 'G02' || modal.group01_motion === 'G03') && modal.group09_canned === 'G80' && !isG31;
+        if (isLengthCancelled(modal.group08_lengthComp) && (zWord || isCuttingMove || modal.group09_canned !== 'G80') && !warnedMissingG43) {
           pushIssue(
             lineIssues,
             'error',
             'G49-CRASH',
             lineNum,
             rawLine,
-            `Movimento em Z / Maquinação com compensação de altura CANCELADA (G49)!`,
+            `Movimento em Z / Maquinação com compensação de altura CANCELADA (${modal.group08_lengthComp})!`,
             `A ferramenta T${modal.spindleTool || '?'} está a descer ou maquinar sem G43 H${modal.spindleTool || '?'} ativo! O nariz da árvore vai tentar ir à coordenada da ponta da fresa -> colisão severa!`,
             `Ativa "G43 H${modal.spindleTool || 1} Z..." antes de aproximar à peça.`
           );
@@ -1754,18 +2150,18 @@
 
         // Validações de corte G01 / G02 / G03 (Spindle, Avanço F e Geometria de Arco PS0020)
         if (isCuttingMove) {
-          if (!isPartialExcerpt && modal.spindleState !== 'M03' && modal.spindleState !== 'M04') {
+          if (modal.spindleState === 'M05') {
             pushIssue(
               lineIssues,
               'error',
               'SPINDLE-STOP',
               lineNum,
               rawLine,
-              `Interpolação de corte ${modal.group01_motion} com o SPINDLE PARADO (${modal.spindleState || 'M05'})!`,
+              `Interpolação de corte ${modal.group01_motion} com o SPINDLE PARADO (${modal.spindleState})!`,
               `Não foi comandado M03 nem M04 desde o início da operação/troca M06 -> quebra imediata da fresa!`,
               `Comanda rotação (ex: S1500 M03) antes de entrar em ${modal.group01_motion}.`
             );
-          } else if (!isPartialExcerpt && (modal.activeS === null || modal.activeS <= 0)) {
+          } else if (!inheritsModalContext && (modal.activeS === null || modal.activeS <= 0)) {
             pushIssue(
               lineIssues,
               'error',
@@ -1778,7 +2174,7 @@
             );
           }
 
-          if (!isPartialExcerpt && (modal.activeF === null || modal.activeF <= 0)) {
+          if (!inheritsModalContext && (modal.activeF === null || modal.activeF <= 0)) {
             pushIssue(
               lineIssues,
               'error',
@@ -1788,6 +2184,17 @@
               `Interpolação ${modal.group01_motion} sem velocidade de avanço F comandada (Alarme PS0011)!`,
               `Na Fanuc, executar G01/G02/G03 sem avanço F ativo dispara Alarme PS0011 (Feedrate not commanded).`,
               `Adiciona endereço F positivo (ex: F800.).`
+            );
+          } else if (modal.group05_feed === 'G95' && modal.activeF !== null && modal.activeF > 25) {
+            pushIssue(
+              lineIssues,
+              'error',
+              'G95-FEED-RUNAWAY',
+              lineNum,
+              rawLine,
+              `PERIGO EXTREMO: Avanço F${modal.activeF} mm/rot em modo G95 (avanço por rotação)!`,
+              `O modo G95 está ativo, pelo que F${modal.activeF} ordena avançar ${modal.activeF} mm por CADA rotação da árvore (disparo violento dos eixos)!`,
+              `Adiciona "G94" (avanço em mm/min) antes deste bloco de fresagem.`
             );
           }
 
@@ -1986,16 +2393,30 @@
             }
 
             if (!matchedThread) {
-              pushIssue(
-                lineIssues,
-                'warning',
-                'TAP-PITCH',
-                lineNum,
-                rawLine,
-                `Passo calculado em ${cyc} (${roundedPitch} mm/rot) não corresponde a nenhum passo métrico ISO standard!`,
-                `Relação ${modal.group05_feed === 'G95' ? `F = ${modal.activeF}` : `F${modal.activeF} / S${effS}`} = ${roundedPitch} mm/rot. Confirma se é rosca especial/polegada (BSP/NPT/UNC) ou erro de cálculo F = S × Passo!`,
-                `Verifica o passo gravado na haste do macho e recalcula F = S × Passo.`
-              );
+              if (modal.group05_feed === 'G94' && rawPitch < 0.25 && modal.activeF > 0 && modal.activeF <= 6.0 && effS >= 50) {
+                const neededF = (effS * modal.activeF).toFixed(3).replace(/\.?0+$/, '.');
+                pushIssue(
+                  lineIssues,
+                  'error',
+                  'G84-G94-TRAP',
+                  lineNum,
+                  rawLine,
+                  `ERRO CRÍTICO EM ${cyc}: Programado passo F${modal.activeF} (mm/rot) mas a máquina está em G94 (mm/min)!`,
+                  `Com G94 ativo e S${effS}, "F${modal.activeF}" avança apenas ${modal.activeF} mm/min (${roundedPitch} mm/rot), esmagando o furo e partindo o macho!`,
+                  `Ativa "G95" antes do ciclo (e repõe G94 no fim) OU multiplica F = S × Passo -> "F${neededF}".`
+                );
+              } else {
+                pushIssue(
+                  lineIssues,
+                  'warning',
+                  'TAP-PITCH',
+                  lineNum,
+                  rawLine,
+                  `Passo calculado em ${cyc} (${roundedPitch} mm/rot) não corresponde a nenhum passo métrico ISO standard!`,
+                  `Relação ${modal.group05_feed === 'G95' ? `F = ${modal.activeF}` : `F${modal.activeF} / S${effS}`} = ${roundedPitch} mm/rot. Confirma se é rosca especial/polegada (BSP/NPT/UNC) ou erro de cálculo F = S × Passo!`,
+                  `Verifica o passo gravado na haste do macho e recalcula F = S × Passo.`
+                );
+              }
             } else if (currentToolObj && currentToolObj.description) {
               const explicitPitchMatch = currentToolObj.description.match(/M\d+(?:\.\d+)?\s*[X*]\s*(\d+[.,]\d+)/i);
               if (explicitPitchMatch) {
@@ -2017,19 +2438,19 @@
           }
         } else {
           // Outros ciclos fixos (G73, G81, G82, G83, G85..G89) exigem rotação e avanço F
-          if (!isPartialExcerpt && modal.spindleState !== 'M03' && modal.spindleState !== 'M04') {
+          if (modal.spindleState === 'M05') {
             pushIssue(
               lineIssues,
               'error',
               'SPINDLE-STOP',
               lineNum,
               rawLine,
-              `Ciclo fixo ${cyc} comandado com o SPINDLE PARADO (${modal.spindleState || 'M05'})!`,
+              `Ciclo fixo ${cyc} comandado com o SPINDLE PARADO (${modal.spindleState})!`,
               `A ferramenta vai avançar em Z contra o material sem rotação!`,
               `Comanda rotação (ex: S1800 M03) antes do bloco ${cyc}.`
             );
           }
-          if (!isPartialExcerpt && (!modal.activeF || modal.activeF <= 0)) {
+          if (!inheritsModalContext && (!modal.activeF || modal.activeF <= 0)) {
             pushIssue(
               lineIssues,
               'error',

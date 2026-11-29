@@ -782,9 +782,74 @@ details[open] summary::after {
   box-shadow: inset 2px 0 0 var(--text-primary);
 }
 
+.code-line.cursor-line {
+  background: rgba(251, 191, 36, 0.06);
+  box-shadow: inset 2px 0 0 var(--warning);
+}
+
 .code-line.has-error {
   background: var(--danger-bg);
   box-shadow: inset 2px 0 0 var(--danger);
+}
+
+/* Tabelas Compactas 1px para OFFSET e WORK */
+.compact-mono-input {
+  width: 100%;
+  min-height: 84px;
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  resize: vertical;
+  text-transform: uppercase;
+}
+
+.compact-mono-input:focus {
+  outline: none;
+  border-color: var(--border-focus);
+}
+
+.data-grid-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.76rem;
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.data-grid-table th,
+.data-grid-table td {
+  padding: 7px 9px;
+  text-align: right;
+  border-bottom: 1px solid var(--border);
+}
+
+.data-grid-table th:first-child,
+.data-grid-table td:first-child {
+  text-align: left;
+}
+
+.data-grid-table th {
+  background: var(--bg-inset);
+  color: var(--text-tertiary);
+  font-family: var(--font-sans);
+  font-size: 0.66rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.data-grid-table tr:last-child td {
+  border-bottom: none;
 }
 
 .code-line.has-warning {
