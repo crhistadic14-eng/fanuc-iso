@@ -1,14 +1,14 @@
-const CACHE_NAME = 'guardiao-fanuc-v8';
+const CACHE_NAME = 'guardiao-fanuc-v9';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './vision.js',
-  './analyzer.js',
-  './cross_check.js',
-  './app.js',
   './manifest.json',
-  './icon.svg'
+  './assets/icon.svg',
+  './css/styles.css',
+  './src/vision.js',
+  './src/analyzer.js',
+  './src/cross_check.js',
+  './src/app.js'
 ];
 
 self.addEventListener('install', (event) => {

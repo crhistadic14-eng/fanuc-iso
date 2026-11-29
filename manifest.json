@@ -1,7 +1,7 @@
 {
-  "name": "Fanuc ISO — Verificador Estático",
+  "name": "Fanuc ISO — Verificador & Auditoria CNC",
   "short_name": "Fanuc ISO",
-  "description": "Verificador estático ISO Fanuc (0i-MF / 31i-MB), leitor matricial de ecrã PROG e protocolo pré-arranque.",
+  "description": "Verificador estático ISO Fanuc (0i-MF / 31i-MB), simulador de percurso/tempo, leitor matricial LCD e auditoria cruzada OFFSET / WORK / MODAL.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -10,7 +10,7 @@
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "./icon.svg",
+      "src": "./assets/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

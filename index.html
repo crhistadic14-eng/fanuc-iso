@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#09090b" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Fanuc ISO — Verificador Estático 0i-MF / 31i-MB</title>
-  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="apple-touch-icon" href="./icon.svg" />
+  <title>Fanuc ISO — Verificador &amp; Auditoria 0i-MF / 31i-MB</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+  <link rel="apple-touch-icon" href="./assets/icon.svg" />
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./css/styles.css" />
 </head>
 <body>
 
@@ -52,7 +52,7 @@
               </svg>
               Captura de Ecrã &amp; Ficheiro
             </div>
-            <span class="badge">Matriz ROM V3</span>
+            <span class="badge">Matriz ROM V5</span>
           </div>
 
         <input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" />
@@ -282,8 +282,13 @@
 
         <!-- Lista de Alarmes Estáticos -->
         <div id="issuesCard" class="card">
-          <div class="card-header">
+          <div class="card-header" style="flex-wrap:wrap;">
             <div class="card-title">Ocorrências Estáticas ISO</div>
+            <div class="filter-pills" id="issueFilterGroup">
+              <button type="button" class="pill-btn active" data-issue-filter="all">Todas</button>
+              <button type="button" class="pill-btn" data-issue-filter="error">Alarmes</button>
+              <button type="button" class="pill-btn" data-issue-filter="warning">Avisos</button>
+            </div>
           </div>
           <div id="issuesList"></div>
         </div>
@@ -297,11 +302,36 @@
           <div id="crossDiagList"></div>
         </div>
 
+        <!-- Mapa Vetorial de Percurso & Referencial Origem (XY / XZ) -->
+        <div id="toolpathCard" class="card">
+          <div class="card-header" style="flex-wrap:wrap;">
+            <div class="card-title">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+              </svg>
+              Projeção Geométrica &amp; Origem (0,0)
+            </div>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              <select id="toolpathToolFilter" class="form-control form-control-compact" aria-label="Filtrar ferramenta no mapa">
+                <option value="all">Todas as ferramentas</option>
+              </select>
+              <div class="filter-pills" id="toolpathPlaneGroup">
+                <button type="button" class="pill-btn active" data-plane-view="XY">Plano XY</button>
+                <button type="button" class="pill-btn" data-plane-view="XZ">Perfil XZ</button>
+              </div>
+            </div>
+          </div>
+          <div class="toolpath-canvas-wrap">
+            <canvas id="toolpathCanvas" width="720" height="300"></canvas>
+          </div>
+          <div id="toolpathStatsBar" class="toolpath-stats-bar"></div>
+        </div>
+
         <!-- Grelha de Estado Modal -->
         <div class="card">
           <div class="card-header" style="flex-wrap:wrap;">
             <div class="card-title">Estado Modal · <span id="modalInspectedLabel" style="color:var(--text-primary);">Fim</span></div>
-            <span class="muted-text" style="font-size:0.72rem;">Seleciona um bloco abaixo para inspecionar</span>
+            <button type="button" id="btnSetCursorSelected" class="btn btn-ghost btn-sm hidden">Usar Bloco no Painel</button>
           </div>
           <div id="modalStateGrid" class="modal-grid"></div>
         </div>
@@ -309,15 +339,22 @@
         <!-- Envolvente e Ferramentas -->
         <div class="card">
           <div class="card-header">
-            <div class="card-title">Ferramentas &amp; Limites Dimensionais</div>
+            <div class="card-title">Ferramentas, Cinemática &amp; Limites</div>
           </div>
           <div id="toolsSummaryList"></div>
         </div>
 
         <!-- Listagem de Blocos -->
         <div class="card">
-          <div class="card-header">
+          <div class="card-header" style="flex-wrap:wrap;">
             <div class="card-title">Listagem de Blocos</div>
+            <input
+              type="search"
+              id="blockSearchInput"
+              class="form-control form-control-compact"
+              placeholder="Filtrar bloco (ex: G43, M6, Z-)..."
+              style="max-width: 220px;"
+            />
           </div>
           <div id="codeViewer" class="code-viewer"></div>
         </div>
@@ -538,6 +575,42 @@
     <section id="tab-guia" class="tab-panel">
       <div class="card">
         <div class="card-header">
+          <div class="card-title">Regime de Corte &amp; Crista de Acabamento CAM</div>
+        </div>
+        <p class="muted-text" style="margin-bottom: 12px;">
+          Cálculo direto de rotação <code>S</code>, avanço <code>F</code> e altura teórica de crista residual (scallop) para fresas esféricas ou tóricas em moldes.
+        </p>
+        <div class="setup-quick-form">
+          <div class="form-group">
+            <label for="millDiamInput">Diâmetro Ferramenta Ø (mm)</label>
+            <input type="number" id="millDiamInput" class="form-control" value="10" min="0.2" max="250" step="0.5" />
+          </div>
+          <div class="form-group">
+            <label for="millVcInput">Velocidade Corte Vc (m/min)</label>
+            <input type="number" id="millVcInput" class="form-control" value="180" min="5" max="1500" step="10" />
+          </div>
+          <div class="form-group">
+            <label for="millTeethInput">Nº de Facas / Arestas (z)</label>
+            <input type="number" id="millTeethInput" class="form-control" value="4" min="1" max="24" step="1" />
+          </div>
+          <div class="form-group">
+            <label for="millFzInput">Avanço por Dente fz (mm/z)</label>
+            <input type="number" id="millFzInput" class="form-control" value="0.06" min="0.005" max="2.0" step="0.01" />
+          </div>
+          <div class="form-group">
+            <label for="millProfileRInput">Raio Efetivo Ponta R (mm)</label>
+            <input type="number" id="millProfileRInput" class="form-control" value="5" min="0.1" max="125" step="0.25" />
+          </div>
+          <div class="form-group">
+            <label for="millAeInput">Passo Lateral CAM ae (mm)</label>
+            <input type="number" id="millAeInput" class="form-control" value="0.20" min="0.01" max="50" step="0.05" />
+          </div>
+        </div>
+        <div id="millCalcResult" class="dist-to-go-box" style="margin-top: 12px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
           <div class="card-title">Sincronismo de Roscagem · M29 / G84</div>
         </div>
         <p class="muted-text" style="margin-bottom: 12px;">
@@ -640,9 +713,9 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
-  <script src="./vision.js"></script>
-  <script src="./analyzer.js"></script>
-  <script src="./cross_check.js"></script>
-  <script src="./app.js"></script>
+  <script src="./src/vision.js"></script>
+  <script src="./src/analyzer.js"></script>
+  <script src="./src/cross_check.js"></script>
+  <script src="./src/app.js"></script>
 </body>
 </html>

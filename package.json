@@ -1,0 +1,13 @@
+{
+  "name": "fanuc-iso",
+  "version": "5.0.0",
+  "description": "Verificador estático ISO, simulador cinemático, leitor matricial ROM 10x14 e auditoria físico-lógica (OFFSET / WORK / MODAL) para controladores CNC Fanuc 0i-MF / 31i-MB.",
+  "private": true,
+  "scripts": {
+    "start": "node scripts/dev_server.js",
+    "test": "node tests/run_all.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
