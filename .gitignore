@@ -1,0 +1,6 @@
+# Ficheiros locais de sistema e utilitário local Windows
+Iniciar_App.bat
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

@@ -1,0 +1,19 @@
+{
+  "name": "Fanuc ISO — Verificador Estático",
+  "short_name": "Fanuc ISO",
+  "description": "Verificador estático ISO Fanuc (0i-MF / 31i-MB), leitor matricial de ecrã PROG e protocolo pré-arranque.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

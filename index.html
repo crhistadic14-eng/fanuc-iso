@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#09090b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Fanuc ISO — Verificador Estático 0i-MF / 31i-MB</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+
+  <!-- Header Minimalista -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="7"></circle>
+            <line x1="12" y1="2" x2="12" y2="6"></line>
+            <line x1="12" y1="18" x2="12" y2="22"></line>
+            <line x1="2" y1="12" x2="6" y2="12"></line>
+            <line x1="18" y1="12" x2="22" y2="12"></line>
+          </svg>
+        </div>
+        <div class="brand-title">
+          <h1>Fanuc ISO</h1>
+          <span>0i-MF · 31i-MB</span>
+        </div>
+      </div>
+      <div id="headerStatusPill" class="header-status-pill">
+        <span class="status-dot"></span>
+        <span id="headerStatusText">Pronto</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-container">
+
+    <!-- ================= ABA 1: ENTRADA / CAPTURA ================= -->
+    <section id="tab-ler" class="tab-panel active">
+      <div class="card">
+          <div class="card-header">
+            <div class="card-title">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path>
+                <circle cx="12" cy="13" r="3"></circle>
+              </svg>
+              Captura de Ecrã &amp; Ficheiro
+            </div>
+            <span class="badge">Matriz ROM V3</span>
+          </div>
+
+        <input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" />
+        <input type="file" id="galleryInput" accept="image/*" class="hidden" />
+        <input type="file" id="ncFileInput" accept=".nc,.tap,.min,.cnc,.txt,.iso" class="hidden" />
+
+        <div class="action-grid">
+          <button type="button" id="btnTakePhoto" class="btn btn-primary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path>
+              <circle cx="12" cy="13" r="3"></circle>
+            </svg>
+            Fotografar PROG
+          </button>
+          <button type="button" id="btnPickPhoto" class="btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+              <circle cx="8.5" cy="8.5" r="1.5"></circle>
+              <polyline points="21 15 16 10 5 21"></polyline>
+            </svg>
+            Imagem da Galeria
+          </button>
+        </div>
+
+        <button type="button" id="btnOpenNcFile" class="btn btn-ghost btn-full btn-sm">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+          </svg>
+          Importar ficheiro CAM (.nc, .tap, .min, .iso)
+        </button>
+
+        <!-- Pré-visualização de Visão Computacional -->
+        <div id="ocrPreviewBox" class="ocr-preview-box hidden">
+          <div class="card-header" style="flex-wrap:wrap; margin-bottom:10px;">
+            <span style="font-size:0.76rem; font-weight:600; color:var(--text-primary); letter-spacing:0.02em;">
+              Pré-processamento LCD
+            </span>
+            <div class="toggle-pills">
+              <label class="toggle-chip">
+                <input type="checkbox" id="chkAutoCrop" checked />
+                Auto-Recorte
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="chkHighContrast" checked />
+                Filtro Zeros
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="chkNormalizeGlyphs" checked />
+                Glifos ISO
+              </label>
+            </div>
+          </div>
+
+          <div id="visionInfoBadge" style="font-size:0.75rem; color:var(--text-secondary);"></div>
+
+          <div class="ocr-canvas-wrap">
+            <canvas id="ocrCanvas"></canvas>
+          </div>
+
+          <details style="margin-bottom:12px;">
+            <summary style="font-size:0.76rem; color:var(--text-secondary); font-weight:500; padding:4px 0;">
+              Ajustar margens de recorte manualmente
+            </summary>
+            <div class="setup-quick-form" style="margin-top:10px;">
+              <div class="form-group">
+                <label>Topo (%)</label>
+                <input type="range" id="cropTop" min="0" max="60" value="0" />
+              </div>
+              <div class="form-group">
+                <label>Fundo (%)</label>
+                <input type="range" id="cropBottom" min="0" max="60" value="0" />
+              </div>
+              <div class="form-group">
+                <label>Esquerda (%)</label>
+                <input type="range" id="cropLeft" min="0" max="40" value="0" />
+              </div>
+              <div class="form-group">
+                <label>Direita (%)</label>
+                <input type="range" id="cropRight" min="0" max="40" value="0" />
+              </div>
+            </div>
+          </details>
+
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" id="btnRunOcr" class="btn btn-primary" style="flex:1;">
+              Extrair Código (Offline)
+            </button>
+            <button type="button" id="btnRunAiVision" class="btn">
+              IA Vision
+            </button>
+            <button type="button" id="btnCancelOcr" class="btn btn-danger-outline btn-sm">
+              Fechar
+            </button>
+          </div>
+
+          <div id="aiKeyBox" class="hidden" style="margin-top:10px; padding:12px; background:var(--bg-surface); border-radius:var(--radius-sm); border:1px solid var(--border);">
+            <label for="geminiKeyInput" style="font-size:0.74rem; color:var(--text-secondary); display:block; margin-bottom:6px;">
+              Chave API Google Gemini (guardada localmente no dispositivo):
+            </label>
+            <div style="display:flex; gap:6px;">
+              <input type="password" id="geminiKeyInput" class="form-control" placeholder="AIzaSy..." style="min-height:34px; font-size:0.8rem;" />
+              <button type="button" id="btnSaveAiKey" class="btn btn-primary btn-sm">Guardar</button>
+            </div>
+          </div>
+
+          <div id="ocrStatusWrap" class="hidden">
+            <div id="ocrStatusText" class="ocr-progress">A processar...</div>
+            <div class="progress-track">
+              <div id="ocrProgressFill" class="progress-fill"></div>
+            </div>
+          </div>
+          <div id="ocrCorrectionsBox" class="hidden" style="margin-top:10px; font-size:0.76rem; color:var(--text-secondary); line-height:1.5;"></div>
+        </div>
+      </div>
+
+      <!-- Editor ISO + Teclado de Precisão -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="16 18 22 12 16 6"></polyline>
+              <polyline points="8 6 2 12 8 18"></polyline>
+            </svg>
+            Programa / Blocos ISO
+          </div>
+          <button type="button" id="btnClearCode" class="btn btn-danger-outline btn-sm">Limpar</button>
+        </div>
+
+        <textarea
+          id="gcodeInput"
+          class="code-textarea"
+          spellcheck="false"
+          placeholder="O0200&#10;N11 G90 G00 G21 G80 G40 G17 G49&#10;N12 G54&#10;N15 T14 M6&#10;N17 S1331 M03&#10;N19 G00 G90 G43 H14 X0. Y0. Z15."
+        ></textarea>
+
+        <div class="fanuc-keypad" aria-label="Teclado de endereços ISO Fanuc">
+          <button type="button" class="key-btn key-addr" data-insert="G">G</button>
+          <button type="button" class="key-btn key-addr" data-insert="M">M</button>
+          <button type="button" class="key-btn key-addr" data-insert="T">T</button>
+          <button type="button" class="key-btn key-addr" data-insert="H">H</button>
+          <button type="button" class="key-btn key-addr" data-insert="D">D</button>
+          <button type="button" class="key-btn key-dot" data-insert=".">.</button>
+          <button type="button" class="key-btn key-addr" data-insert="X">X</button>
+          <button type="button" class="key-btn key-addr" data-insert="Y">Y</button>
+          <button type="button" class="key-btn key-addr" data-insert="Z">Z</button>
+          <button type="button" class="key-btn key-addr" data-insert="R">R</button>
+          <button type="button" class="key-btn key-addr" data-insert="F">F</button>
+          <button type="button" class="key-btn key-addr" data-insert="S">S</button>
+          <button type="button" class="key-btn" data-insert="-">−</button>
+          <button type="button" class="key-btn" data-insert="0">0</button>
+          <button type="button" class="key-btn" data-insert="5">5</button>
+          <button type="button" class="key-btn" data-insert=" ">ESP</button>
+          <button type="button" class="key-btn" data-action="backspace">DEL</button>
+          <button type="button" class="key-btn key-eob" data-insert="&#10;">EOB</button>
+        </div>
+
+        <div style="margin-top: 14px;">
+          <button type="button" id="btnAnalyzeMain" class="btn btn-primary btn-full">
+            Verificar Código ISO
+          </button>
+        </div>
+
+        <div class="sample-chips">
+          <button type="button" class="btn btn-ghost btn-sm" id="btnSampleErrors">
+            Exemplo com Alarmes (PS0007 / PS0020 / G28)
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnSampleClean">
+            Exemplo CAM Molde (G05.1 / G83 / G84)
+          </button>
+        </div>
+      </div>
+
+      <!-- Parâmetros Técnicos do Controlador -->
+      <div class="card">
+        <details>
+          <summary style="font-size:0.78rem; font-weight:600; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-secondary);">
+            Parâmetros do Controlador Fanuc
+          </summary>
+          <div class="setup-quick-form" style="margin-top:14px;">
+            <div class="form-group">
+              <label for="paramEnforceTHD">Correspondência T = H = D</label>
+              <select id="paramEnforceTHD" class="form-control">
+                <option value="1" selected>Exigir T == H e T == D</option>
+                <option value="0">Livre (Permitir T ≠ H / D)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="paramDpiMode">Parâmetro 3401#0 (DPI)</label>
+              <select id="paramDpiMode" class="form-control">
+                <option value="0" selected>0 — Standard IS-B (Z15 = 0.015 mm)</option>
+                <option value="1">1 — Calculadora (Z15 = 15.0 mm)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="paramArcTol">Parâmetro 3410 Tolerância Arco (mm)</label>
+              <input type="number" id="paramArcTol" class="form-control" value="0.020" step="0.005" min="0.001" max="1.0" />
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- ================= ABA 2: DIAGNÓSTICO TÉCNICO ================= -->
+    <section id="tab-diagnostico" class="tab-panel">
+      <div id="diagEmptyState" class="card">
+        <div class="card-title">Sem análise ativa</div>
+        <p class="muted-text" style="margin-top:6px;">
+          Introduz ou fotografa blocos ISO na aba <strong>Código</strong> para executar o analisador léxico, geométrico e modal.
+        </p>
+      </div>
+
+      <div id="diagResultsWrap" class="hidden">
+        <div id="diagBanner" class="status-banner">
+          <h2 id="diagBannerTitle">—</h2>
+          <p id="diagBannerSubtitle" class="muted-text"></p>
+          <div id="diagCounts" class="status-counts"></div>
+        </div>
+
+        <button type="button" id="btnGoToChecklist" class="btn btn-full" style="margin-bottom: 16px;">
+          Abrir Verificação de Painel (WORK &amp; OFFSET)
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+            <polyline points="12 5 19 12 12 19"></polyline>
+          </svg>
+        </button>
+
+        <!-- Lista de Alarmes -->
+        <div id="issuesCard" class="card">
+          <div class="card-header">
+            <div class="card-title">Ocorrências &amp; Alarmes Fanuc</div>
+          </div>
+          <div id="issuesList"></div>
+        </div>
+
+        <!-- Grelha de Estado Modal -->
+        <div class="card">
+          <div class="card-header" style="flex-wrap:wrap;">
+            <div class="card-title">Estado Modal · <span id="modalInspectedLabel" style="color:var(--text-primary);">Fim</span></div>
+            <span class="muted-text" style="font-size:0.72rem;">Seleciona um bloco abaixo para inspecionar</span>
+          </div>
+          <div id="modalStateGrid" class="modal-grid"></div>
+        </div>
+
+        <!-- Envolvente e Ferramentas -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Ferramentas &amp; Limites Dimensionais</div>
+          </div>
+          <div id="toolsSummaryList"></div>
+        </div>
+
+        <!-- Listagem de Blocos -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Listagem de Blocos</div>
+          </div>
+          <div id="codeViewer" class="code-viewer"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ABA 3: PAINEL MÁQUINA (WORK & OFFSET) ================= -->
+    <section id="tab-checklist" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Parâmetros de Setup Ativo</div>
+          <button type="button" id="btnResetChecks" class="btn btn-ghost btn-sm">Repor</button>
+        </div>
+        <p class="muted-text" style="margin-bottom: 14px;">
+          Confirmação física dos registos introduzidos nas tabelas <code>WORK</code> e <code>OFFSET</code> do controlador antes do arranque.
+        </p>
+
+        <div class="setup-quick-form">
+          <div class="form-group">
+            <label for="chkToolNum">Ferramenta no Spindle (T)</label>
+            <input type="number" id="chkToolNum" class="form-control" min="1" max="999" value="1" />
+          </div>
+          <div class="form-group">
+            <label for="chkWorkZero">Origem de Peça</label>
+            <select id="chkWorkZero" class="form-control">
+              <option value="G54">G54</option>
+              <option value="G55">G55</option>
+              <option value="G56">G56</option>
+              <option value="G57">G57</option>
+              <option value="G58">G58</option>
+              <option value="G59">G59</option>
+              <option value="G54.1 P1">G54.1 P1..P48</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="chkMinZ">Cota Z Mínima de Corte (mm)</label>
+            <input type="text" id="chkMinZ" class="form-control" placeholder="N/D" value="" />
+          </div>
+          <div class="form-group">
+            <label for="chkOpType">Modo de Operação</label>
+            <select id="chkOpType" class="form-control">
+              <option value="cam_center">Percurso CAM sem G41/G42</option>
+              <option value="radius_comp">Compensação Raio (G41/G42)</option>
+              <option value="drilling">Ciclo Fixo Furação (G73–G89)</option>
+              <option value="tapping">Roscagem Rígida (M29 / G84)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Protocolo Pré-Arranque</div>
+          <span id="checklistScoreBadge" class="badge">0 / 6</span>
+        </div>
+        <div class="progress-track" style="margin-bottom: 14px;">
+          <div id="checklistProgressFill" class="progress-fill"></div>
+        </div>
+
+        <div id="checklistItemsContainer"></div>
+
+        <div class="dist-to-go-box">
+          <div style="font-size:0.74rem; font-weight:600; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-primary); margin-bottom:6px;">
+            Prova Física em Single Block · DIST TO GO
+          </div>
+          <p class="muted-text" style="font-size: 0.8rem;">
+            Com <code>SINGLE BLOCK</code> ativo e rápido reduzido no ecrã <code>POS -> ALL</code>, suspende o movimento após a leitura de <code>G43 H<span id="dtgHNum">1</span></code>. Quando <code>DIST TO GO Z = 0.000</code> no plano de segurança, a distância real da ponta da ferramenta à referência Z0 da peça tem de igualar a cota Z absoluta mostrada no ecrã.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ABA 4: REFERÊNCIA TÉCNICA ================= -->
+    <section id="tab-guia" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Sincronismo de Roscagem · M29 / G84</div>
+        </div>
+        <p class="muted-text" style="margin-bottom: 12px;">
+          Em modo <code>G94</code> (mm/min), <code>F = S × Passo</code>. Seleciona uma rotação <code>S</code> que produza um valor exato de <code>F</code> sem dízimas.
+        </p>
+        <div class="setup-quick-form">
+          <div class="form-group">
+            <label for="tapThreadSelect">Rosca Métrica ISO</label>
+            <select id="tapThreadSelect" class="form-control"></select>
+          </div>
+          <div class="form-group">
+            <label for="tapRpmInput">Rotação S (RPM)</label>
+            <input type="number" id="tapRpmInput" class="form-control" value="400" min="50" max="5000" step="50" />
+          </div>
+        </div>
+        <div id="tapCalcResult" class="dist-to-go-box" style="margin-top: 12px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title"> Tabela de Alarmes Fanuc 0i-MF / 31i-MB</div>
+        </div>
+        <table class="ref-table">
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Descrição Técnica</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>PS0003 / 04</code></td>
+              <td class="muted-text">Comentário desbalanceado ou endereço escrito sem valor numérico.</td>
+            </tr>
+            <tr>
+              <td><code>PS0007</code></td>
+              <td class="muted-text">Ponto decimal ilegal em endereço inteiro (<code>N, O, T, H, D, M, S, P, L</code> ou <code>G05.1 Q</code>).</td>
+            </tr>
+            <tr>
+              <td><code>PS0009 / 10</code></td>
+              <td class="muted-text">Endereço ilegal, valor sem letra de eixo ou código <code>G</code> inexistente.</td>
+            </tr>
+            <tr>
+              <td><code>PS0011</code></td>
+              <td class="muted-text">Interpolação de corte (<code>G01/G02/G03</code>) sem avanço <code>F</code> modal ativo.</td>
+            </tr>
+            <tr>
+              <td><code>PS0020–22</code></td>
+              <td class="muted-text">Desvio radial do arco superior ao Parâm. 3410 (<code>ΔR</code>), corda &gt; <code>2R</code> ou falta de <code>R/IJK</code>.</td>
+            </tr>
+            <tr>
+              <td><code>PS0034–37</code></td>
+              <td class="muted-text">Arranque/cancelamento <code>G41/G42/G40</code> num arco <code>G02/G03</code>, ciclo fixo ou mudança de plano em NRC.</td>
+            </tr>
+            <tr>
+              <td><code>PS5110</code></td>
+              <td class="muted-text">Comando incompatível executado dentro de <code>G05.1 Q1</code> sem prévio <code>G05.1 Q0</code>.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Dock Flutuante Minimalista -->
+  <div class="bottom-nav-wrap">
+    <nav class="bottom-nav" aria-label="Navegação Principal">
+      <button type="button" class="nav-btn active" data-tab="ler">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="16 18 22 12 16 6"></polyline>
+          <polyline points="8 6 2 12 8 18"></polyline>
+        </svg>
+        <span>Código</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="diagnostico">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
+        <span>Análise</span>
+        <span id="navBadgeIssues" class="nav-badge hidden">0</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="checklist">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="9 11 12 14 22 4"></polyline>
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+        </svg>
+        <span>Painel</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="guia">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span>Ref. ISO</span>
+      </button>
+    </nav>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
+  <script src="./vision.js"></script>
+  <script src="./analyzer.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
